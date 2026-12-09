@@ -34,6 +34,7 @@ model Patient {
   institutionId String @default("neurorobi-default")
   institution Institution @relation(fields: [institutionId], references: [id])
   assignments PatientAssignment[]
+  accessRequests AccessRequest[]
   registeredAt       DateTime          @default(now())
   sessions           ClinicalSession[]
   @@index([institutionId])
@@ -137,8 +138,38 @@ model Specialist {
   sessionVersion Int @default(0)
   lastLoginAt DateTime?
   assignments PatientAssignment[]
+  accessRequests AccessRequest[] @relation("AccessRequester")
+  reviewedAccessRequests AccessRequest[] @relation("AccessReviewer")
   createdAt       DateTime          @default(now())
   @@index([institutionId, accessLevel, active])
+}
+
+enum AccessRequestStatus {
+  PENDIENTE
+  APROBADA
+  RECHAZADA
+  REVOCADA
+}
+
+// Solicitud de un terapeuta para consultar las terapias que otros
+// profesionales realizaron con un paciente. La aprueba un administrador.
+model AccessRequest {
+  id String @id @default(uuid())
+  requesterId String
+  requester Specialist @relation("AccessRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  patientId String
+  patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  status AccessRequestStatus @default(PENDIENTE)
+  reason String
+  createdAt DateTime @default(now())
+  reviewedById String?
+  reviewedBy Specialist? @relation("AccessReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt DateTime?
+  reviewComment String?
+  expiresAt DateTime?
+  @@index([requesterId, status])
+  @@index([patientId])
+  @@index([status])
 }
 
 model PatientAssignment {

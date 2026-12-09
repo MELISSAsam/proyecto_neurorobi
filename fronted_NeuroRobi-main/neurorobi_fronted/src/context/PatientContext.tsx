@@ -20,6 +20,7 @@ interface PatientContextType {
   clearActiveSession: () => void;
   selectPatient: (patient: Patient | null) => void;
   loadDemoSession: () => void;
+  reloadRecords: () => void;
 }
 
 const PatientContext = createContext<PatientContextType | undefined>(undefined);
@@ -34,6 +35,9 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [sessions, setSessions] = useState<ClinicalSession[]>([]);
   const [activePatient, setActivePatient] = useState<Patient | null>(null);
   const [activeSession, setActiveSession] = useState<ClinicalSession | null>(null);
+  // Cambiarlo vuelve a pedir pacientes y terapias (p. ej. tras aprobar un acceso).
+  const [reloadKey, setReloadKey] = useState(0);
+  const reloadRecords = () => setReloadKey(k => k + 1);
 
   // Initialize from Backend
   useEffect(() => {
@@ -54,7 +58,7 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (user && !user.mustChangePassword && (user.accessLevel !== 'SUPERADMINISTRADOR' || user.clinicalRead)) void fetchData();
     else { setActivePatient(null);setActiveSession(null);setPatients([]); setSessions([]); setIsLoadingRecords(false); setRecordsError(''); }
     return () => { cancelled = true; };
-  }, [user]);
+  }, [user, reloadKey]);
 
   // Register New Patient
   const registerPatient = async (
@@ -312,7 +316,8 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateSessionNotes,
         clearActiveSession,
         selectPatient,
-        loadDemoSession
+        loadDemoSession,
+        reloadRecords
       }}
     >
       {children}

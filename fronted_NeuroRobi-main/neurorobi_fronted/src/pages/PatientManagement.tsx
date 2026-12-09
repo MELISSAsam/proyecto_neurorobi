@@ -17,27 +17,35 @@ import {
   ChevronRight, 
   AlertTriangle, 
   Heart, 
-  Brain, 
-  Printer
+  Brain,
+  Printer,
+  KeyRound,
+  Eye,
+  Clock
 } from 'lucide-react';
 import { PrintReportModal } from '../components/shared/PrintReportModal';
+import { RequestAccessModal } from '../components/forms/RequestAccessModal';
 import type { Patient, ClinicalSession } from '../types';
 
 interface PatientManagementProps {
   onStartSessionSuccess: () => void;
   onShowSuccessToast: (msg: string) => void;
+  onOpenAccessRequests?: () => void;
 }
 
 export const PatientManagement: React.FC<PatientManagementProps> = ({
   onStartSessionSuccess,
-  onShowSuccessToast
+  onShowSuccessToast,
+  onOpenAccessRequests
 }) => {
-  const { 
-    patients, 
-    sessions, 
-    deletePatient, 
-    selectPatient
+  const {
+    patients,
+    sessions,
+    deletePatient,
+    selectPatient,
+    reloadRecords
   } = usePatients();
+  const [isRequestingAccess, setIsRequestingAccess] = useState(false);
 
   // Search & Navigation States
   const [searchQuery, setSearchQuery] = useState('');
@@ -59,6 +67,9 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const selectedPatient = patients.find(p => p.id === selectedPatientId) || null;
+  // CONSULTA: acceso de solo lectura aprobado por un administrador.
+  const isReadOnly = selectedPatient?.accessMode === 'CONSULTA';
+  const hiddenSessions = selectedPatient?.hiddenSessions ?? 0;
 
   // Filter patients by search
   const filteredPatients = patients.filter(patient =>
@@ -233,11 +244,16 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                       <span className="text-[10px] text-slate-400 font-medium flex items-center gap-1">
                         <Calendar size={10} /> Registro: {formatRegistrationDate(selectedPatient.registeredAt)}
                       </span>
+                      {isReadOnly && (
+                        <span className="text-[10px] text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-md font-bold flex items-center gap-1">
+                          <Eye size={10} /> Solo consulta
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                {!isReadOnly && <div className="flex items-center gap-2">
                   <button
                     onClick={() => handleStartSession(selectedPatient.id, selectedPatient.name)}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11px] uppercase tracking-wide shadow-xs active:scale-98 transition-all cursor-pointer"
@@ -245,7 +261,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                     <Play size={10} />
                     Preparar terapia
                   </button>
-                </div>
+                </div>}
               </div>
 
               {/* View Mode */}
@@ -283,7 +299,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                   </div>
 
                   {/* Actions Row */}
-                  <div className="flex items-center gap-3 pt-2">
+                  {!isReadOnly && <div className="flex items-center gap-3 pt-2">
                     <button
                       onClick={startEditMode}
                       className="flex items-center gap-1 text-[11px] font-bold text-teal-600 hover:text-teal-700 hover:bg-teal-50 px-3 py-2 rounded-xl transition-all border border-transparent hover:border-teal-100 cursor-pointer"
@@ -298,7 +314,13 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                       <Trash2 size={13} />
                       Eliminar Paciente
                     </button>
-                  </div>
+                  </div>}
+
+                  {isReadOnly && (
+                    <p className="text-[11px] text-indigo-700 bg-indigo-50/60 border border-indigo-100 rounded-xl p-3">
+                      Un administrador te dio acceso de consulta a este paciente. Puedes ver sus terapias, pero no editar sus datos ni iniciar terapias.
+                    </p>
+                  )}
 
                   {/* Delete Confirmation Drawer */}
                   {showDeleteConfirm && (
@@ -335,6 +357,25 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                       <History size={14} className="text-slate-400" />
                       <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Sesiones Clínicas de este Paciente</h4>
                     </div>
+
+                    {/* Solo aparece si otros terapeutas tienen terapias que este usuario no puede ver */}
+                    {hiddenSessions > 0 && (
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-amber-100 bg-amber-50/60 p-3">
+                        <KeyRound size={16} className="text-amber-600 shrink-0" />
+                        <p className="flex-1 text-[11px] text-amber-800 font-medium">
+                          Hay <strong>{hiddenSessions} {hiddenSessions === 1 ? 'terapia' : 'terapias'} de otro profesional</strong> con este paciente. Para verlas necesitas la aprobación de un administrador.
+                        </p>
+                        {selectedPatient.pendingRequest ? (
+                          <button onClick={onOpenAccessRequests} className="inline-flex items-center justify-center gap-1 rounded-lg bg-white border border-amber-200 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-amber-700 shrink-0">
+                            <Clock size={11} /> Solicitud enviada
+                          </button>
+                        ) : (
+                          <button onClick={() => setIsRequestingAccess(true)} className="inline-flex items-center justify-center gap-1 rounded-lg bg-amber-600 hover:bg-amber-700 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-white shrink-0 cursor-pointer">
+                            <KeyRound size={11} /> Solicitar acceso
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     {patientSessions.length === 0 ? (
                       <div className="text-center py-6 border border-dashed border-slate-100 rounded-xl bg-slate-50/20">
@@ -436,6 +477,16 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
           </div>
 
         </div>
+
+      {/* MODAL: Solicitar acceso a terapias de otros profesionales */}
+      {isRequestingAccess && selectedPatient && (
+        <RequestAccessModal
+          patient={selectedPatient}
+          hiddenSessions={hiddenSessions}
+          onClose={() => setIsRequestingAccess(false)}
+          onSent={() => { setIsRequestingAccess(false); onShowSuccessToast('Solicitud enviada al administrador'); reloadRecords(); }}
+        />
+      )}
 
       {/* MODAL: Register New Patient Form */}
       {isRegisterModalOpen && (

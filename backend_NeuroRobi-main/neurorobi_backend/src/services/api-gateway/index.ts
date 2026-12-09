@@ -87,6 +87,7 @@ app.use('/api/admin', (req,res,next)=>{req.url=req.originalUrl;authProxy(req,res
 app.use('/api/media', (req,res,next)=>{req.url=req.originalUrl;authProxy(req,res,next);});
 app.use('/api/auth', (req, res, next) => { req.url = req.originalUrl; authProxy(req, res, next); });
 app.use('/api/patients', (req, res, next) => { req.url = req.originalUrl; patientProxy(req, res, next); });
+app.use('/api/access-requests', (req, res, next) => { req.url = req.originalUrl; patientProxy(req, res, next); });
 app.use('/api/sessions', (req, res, next) => { req.url = req.originalUrl; sessionProxy(req, res, next); });
 app.use('/api/telemetry', (req, res, next) => { req.url = req.originalUrl; telemetryProxy(req, res, next); });
 app.use('/api/stats', (req, res, next) => { req.url = req.originalUrl; telemetryProxy(req, res, next); });

@@ -132,7 +132,7 @@ export const PatientDirectory: React.FC<PatientDirectoryProps> = ({
                 className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 cursor-pointer font-semibold"
               >
                 <option value="">Seleccione un paciente...</option>
-                {patients.map(p => (
+                {patients.filter(p => p.accessMode !== 'CONSULTA').map(p => (
                   <option key={p.id} value={p.id}>{p.name} ({p.diagnosis})</option>
                 ))}
               </select>

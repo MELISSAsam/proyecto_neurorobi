@@ -6,7 +6,7 @@ import { createServer } from 'http';
 import { createHash } from 'crypto';
 import { Server } from 'socket.io';
 import { prisma } from '../../shared/db';
-import { authenticate, actor, resolveToken, allowedPatient, patientScope, audit, fail, errorHandler } from '../../shared/security';
+import { authenticate, actor, resolveToken, allowedPatient, patientScope, sessionScope, audit, fail, errorHandler } from '../../shared/security';
 import { registerService } from '../../shared/service-utils';
 import type { NeuroDevice } from '@prisma/client';
 const app = express();
@@ -87,8 +87,8 @@ app.post('/api/telemetry/control', authenticate, async (req, res) => {
     res.json(result);
 });
 app.get('/api/stats', authenticate, async (_req, res) => {
-    const scope = patientScope(actor(res));
-    const [totalPatients, totalSessions, recentSessions] = await Promise.all([prisma.patient.count({ where: scope }), prisma.clinicalSession.count({ where: { patient: scope } }), prisma.clinicalSession.findMany({ where: { patient: scope }, select: { id: true, date: true, durationSeconds: true }, orderBy: { date: 'desc' }, take: 10 })]);
+    const scope = patientScope(actor(res)), sessions = sessionScope(actor(res));
+    const [totalPatients, totalSessions, recentSessions] = await Promise.all([prisma.patient.count({ where: scope }), prisma.clinicalSession.count({ where: sessions }), prisma.clinicalSession.findMany({ where: sessions, select: { id: true, date: true, durationSeconds: true }, orderBy: { date: 'desc' }, take: 10 })]);
     res.json({ totalPatients, totalSessions, activePatients: 0, recentSessions });
 });
 // Each device is authenticated here as well as at the gateway. Legacy firmware is identified by its key.

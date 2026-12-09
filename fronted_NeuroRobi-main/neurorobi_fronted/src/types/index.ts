@@ -1,4 +1,4 @@
-export type Screen = 'directory' | 'patients' | 'telemetry' | 'report' | 'history' | 'security' | `admin-${import('../pages/AdminConsole').AdminSection}`;
+export type Screen = 'directory' | 'patients' | 'telemetry' | 'report' | 'history' | 'security' | 'access' | `admin-${import('../pages/AdminConsole').AdminSection}`;
 // Absolute TypeScript safety interfaces for Neurorobi IoT clinical platform
 
 export type SpecialistRole = 'PSICOLOGIA_CLINICA' | 'EDUCACION_ESPECIAL' | 'FISIOTERAPIA' | 'ADMIN';
@@ -19,6 +19,27 @@ export interface Patient {
   initialObservation: string;
   profileImageUrl?: string | null;
   registeredAt: string;
+  // PROPIO: paciente asignado. CONSULTA: solo lectura por un acceso aprobado.
+  accessMode?: 'PROPIO' | 'CONSULTA';
+  // Terapias de otros profesionales que el terapeuta aún no puede ver.
+  hiddenSessions?: number;
+  pendingRequest?: boolean;
+}
+
+export type AccessRequestStatus = 'PENDIENTE' | 'APROBADA' | 'RECHAZADA' | 'REVOCADA' | 'VENCIDA';
+
+export interface AccessRequest {
+  id: string;
+  status: Exclude<AccessRequestStatus, 'VENCIDA'>;
+  effectiveStatus: AccessRequestStatus;
+  reason: string;
+  createdAt: string;
+  reviewedAt: string | null;
+  reviewComment: string | null;
+  expiresAt: string | null;
+  requester: { id: string; name: string; email: string };
+  patient: { id: string; name: string };
+  reviewedBy: { id: string; name: string } | null;
 }
 
 export interface SensorReading {

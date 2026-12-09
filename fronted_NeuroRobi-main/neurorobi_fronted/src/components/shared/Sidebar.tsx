@@ -13,8 +13,10 @@ import {
   Settings,
   LogOut,
   ClipboardList,
+  KeyRound,
   X
 } from 'lucide-react';
+import axios from 'axios';
 import { EditProfileForm } from '../forms/EditProfileForm';
 
 
@@ -30,6 +32,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentScreen, setScreen, isOp
   const { activeRole } = useRole();
   const { logout, userName, user } = useAuth();
   const [isEditProfileOpen, setIsEditProfileOpen] = React.useState(false);
+  // Administradores: cuántas solicitudes de acceso esperan respuesta.
+  const [pendingCount, setPendingCount] = React.useState(0);
+  const isManager = Boolean(user && user.accessLevel !== 'TERAPEUTA' && !user.mustChangePassword);
+  const pendingRequests = isManager ? pendingCount : 0;
+  React.useEffect(() => {
+    if (!isManager) return;
+    let alive = true;
+    axios.get(`${import.meta.env.VITE_API_URL}/api/access-requests`)
+      .then(r => { if (alive) setPendingCount((r.data as { effectiveStatus: string }[]).filter(x => x.effectiveStatus === 'PENDIENTE').length); })
+      .catch(() => { /* el contador es opcional */ });
+    return () => { alive = false; };
+  }, [isManager, currentScreen]);
 
   const isSessionRunning = activeSession !== null && activePatient !== null && activeSession.durationSeconds === 0 && !activeSession.completedAt;
   const hasFinishedSessionPendingReport = activeSession !== null && (activeSession.durationSeconds > 0 || Boolean(activeSession.completedAt));
@@ -85,6 +99,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentScreen, setScreen, isOp
             <span className="flex h-2 w-2 relative">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
+            </span>
+          )}
+
+          {/* Pending access requests (administradores) */}
+          {screenId === 'access' && pendingRequests > 0 && (
+            <span className="min-w-5 rounded-full bg-amber-500 px-1.5 py-0.5 text-center text-[10px] font-bold text-white" aria-label={`${pendingRequests} solicitudes pendientes`}>
+              {pendingRequests}
             </span>
           )}
 
@@ -172,13 +193,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentScreen, setScreen, isOp
           Módulos Principales
         </span>
         
-        {user?.accessLevel!=='TERAPEUTA' && <div className="mb-5">{adminSections.filter(s=>user?.accessLevel==='SUPERADMINISTRADOR'||!['audit','settings'].includes(s.id)).map(s=>renderNavItem(`admin-${s.id}`,s.label,s.id==='users'?Users:s.id==='dashboard'?Activity:Settings,false))}</div>}
+        {user?.accessLevel!=='TERAPEUTA' && <div className="mb-5">{adminSections.filter(s=>user?.accessLevel==='SUPERADMINISTRADOR'||!['audit','settings'].includes(s.id)).map(s=>renderNavItem(`admin-${s.id}`,s.label,s.id==='users'?Users:s.id==='dashboard'?Activity:Settings,false))}{renderNavItem('access','Solicitudes de acceso',KeyRound,false)}</div>}
         {(user?.accessLevel!=='SUPERADMINISTRADOR'||user?.clinicalRead) && <>
         {renderNavItem('directory', 'Inicio y Consultas', ClipboardList, false)}
         
         {renderNavItem('history', 'Historial de sesiones', FilePieChart, false)}
 
         {renderNavItem('patients', 'Gestión de Pacientes', Users, false)}
+
+        {user?.accessLevel === 'TERAPEUTA' && renderNavItem('access', 'Acceso a terapias de otros', KeyRound, false)}
         
         {renderNavItem(
           'telemetry', 

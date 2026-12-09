@@ -15,6 +15,7 @@ import { LiveTelemetry } from './pages/LiveTelemetry';
 import { PostSessionReport } from './pages/PostSessionReport';
 import { PatientManagement } from './pages/PatientManagement';
 import { SessionHistory } from './pages/SessionHistory';
+import { AccessRequests } from './pages/AccessRequests';
 import { X } from 'lucide-react';
 
 interface Toast {
@@ -94,6 +95,7 @@ const AppContent: React.FC = () => {
             {currentScreen === 'security' && <PasswordChange/>}
             {currentScreen.startsWith('admin-') && user?.accessLevel!=='TERAPEUTA' && <AdminConsole key={currentScreen} section={currentScreen.slice(6) as AdminSection}/>}
             {currentScreen === 'history' && <SessionHistory />}
+            {currentScreen === 'access' && <AccessRequests onToast={showToast} />}
 
             {/* Screen 1: Patient Directory */}
             {currentScreen === 'directory' && (
@@ -109,9 +111,10 @@ const AppContent: React.FC = () => {
             {/* Screen 1B: Patient Management */}
             {currentScreen === 'patients' && (
               <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-                <PatientManagement 
+                <PatientManagement
                   onStartSessionSuccess={() => setScreen('telemetry')}
                   onShowSuccessToast={(msg) => showToast(msg, 'success')}
+                  onOpenAccessRequests={() => setScreen('access')}
                 />
               </div>
             )}

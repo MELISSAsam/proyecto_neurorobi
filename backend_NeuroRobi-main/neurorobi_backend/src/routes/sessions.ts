@@ -1,4 +1,4 @@
-import { authenticate,actor,patientScope,allowedPatient,auditClinical,audit,managerOnly,fail } from '../shared/security';
+import { authenticate,actor,allowedPatient,auditClinical,audit,managerOnly,fail,sessionScope,readableSession } from '../shared/security';
 import { analyze } from '../shared/interactions';
 import { Router, Request, Response } from 'express';
 import { prisma } from '../shared/db';
@@ -61,7 +61,7 @@ router.get('/', async (req: Request, res: Response) => {
     const patientId = req.query['patientId'] ? String(req.query['patientId']) : undefined;
 
     const sessions = await prisma.clinicalSession.findMany({
-      where: {patient:patientScope(actor(res)), ...(patientId?{patientId}:{})},
+      where: {AND:[sessionScope(actor(res)), patientId?{patientId}:{}]},
       include: {
         specialist: { select: { name: true } },
         sensorHistory: true,
@@ -85,10 +85,11 @@ router.get('/', async (req: Request, res: Response) => {
 router.get('/:id', async (req: Request, res: Response) => {
   try {
     const id = String(req.params['id']);
-    const accessSession=await prisma.clinicalSession.findUnique({where:{id}});
-    if(!accessSession) return fail(404,'Sesion no disponible');
-    await allowedPatient(actor(res),accessSession.patientId);
-    await auditClinical(actor(res),`session:${id}`);
+    const u=actor(res);
+    const accessSession=await readableSession(u,id);
+    await auditClinical(u,`session:${id}`);
+    // Consulta de una terapia ajena gracias a un acceso aprobado: queda auditada.
+    if(u.accessLevel==='TERAPEUTA'&&accessSession.specialistId!==u.id) await audit(u,'SHARED_SESSION_READ',id);
 
     const session = await prisma.clinicalSession.findUnique({
       where: { id },
@@ -105,7 +106,7 @@ router.get('/:id', async (req: Request, res: Response) => {
     }
 
     // Using Feign Client to get patient data from Patient Service
-    const patient = await allowedPatient(actor(res),session.patientId);
+    const patient = await prisma.patient.findUnique({where:{id:session.patientId}});
     const sessionWithPatient = {
       ...session,
       patient: patient ? { id: patient.id, name: patient.name, age: patient.age, diagnosis: patient.diagnosis } : null
@@ -238,10 +239,11 @@ router.post('/', async (req: Request, res: Response) => {
 router.patch('/:id/notes', async (req: Request, res: Response) => {
   try {
     const id = String(req.params['id']);
-    const accessSession=await prisma.clinicalSession.findUnique({where:{id}});
-    if(!accessSession) return fail(404,'Sesion no disponible');
-    await allowedPatient(actor(res),accessSession.patientId);
-    await auditClinical(actor(res),`session:${id}`);
+    const u=actor(res);
+    const accessSession=await readableSession(u,id);
+    // El acceso aprobado es solo de consulta: las notas las edita quien hizo la terapia.
+    if(u.accessLevel==='TERAPEUTA'&&accessSession.specialistId!==u.id) return fail(403,'Solo puedes editar las notas de tus propias terapias');
+    await auditClinical(u,`session:${id}`);
     const { notes } = req.body as { notes?: string };
 
     if (typeof notes !== 'string') {
@@ -274,9 +276,8 @@ router.patch('/:id/notes', async (req: Request, res: Response) => {
 router.delete('/:id', async (req: Request, res: Response) => {
   try {
     const id = String(req.params['id']);
-    const accessSession=await prisma.clinicalSession.findUnique({where:{id}});
-    if(!accessSession) return fail(404,'Sesion no disponible');
-    await allowedPatient(actor(res),accessSession.patientId);
+    managerOnly(actor(res));
+    await readableSession(actor(res),id);
     await auditClinical(actor(res),`session:${id}`);
 
     const existing = await prisma.clinicalSession.findUnique({ where: { id } });
@@ -284,8 +285,6 @@ router.delete('/:id', async (req: Request, res: Response) => {
       res.status(404).json({ error: 'Sesión no encontrada' });
       return;
     }
-
-    managerOnly(actor(res));
     await prisma.spikesLogItem.deleteMany({ where: { sessionId: id } });
     await prisma.sensorReading.deleteMany({ where: { sessionId: id } });
     await prisma.clinicalSession.delete({ where: { id } });

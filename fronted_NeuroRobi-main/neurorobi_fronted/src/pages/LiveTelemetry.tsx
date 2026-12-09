@@ -158,7 +158,7 @@ export const LiveTelemetry: React.FC<LiveTelemetryProps> = ({
       {controlError && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">{controlError}</p>}
       {hasRecords ? <button onClick={handleEndSession} className="rounded-xl bg-teal-600 px-5 py-3 text-sm font-bold text-white">Finalizar y guardar registros disponibles</button> : <>
         <select aria-label="Oso para terapia" value={selectedDeviceId||currentDeviceId||''} onChange={e=>setSelectedDeviceId(e.target.value)} className="w-full rounded-xl border border-slate-200 p-3 text-sm text-slate-700"><option value="">Selecciona un oso</option>{availability.devices.map(d=><option key={d.deviceId} value={d.deviceId}>{d.name} - {d.connected?'Conectado':'Desconectado'}{d.therapyActive?' (En terapia)':''}</option>)}</select>
-        <select aria-label="Paciente para terapia" value={patientId} onChange={e=>setSelectedPatientId(e.target.value)} className="w-full rounded-xl border border-slate-200 p-3 text-sm text-slate-700"><option value="">Selecciona un paciente</option>{patients.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <select aria-label="Paciente para terapia" value={patientId} onChange={e=>setSelectedPatientId(e.target.value)} className="w-full rounded-xl border border-slate-200 p-3 text-sm text-slate-700"><option value="">Selecciona un paciente</option>{patients.filter(p=>p.accessMode!=='CONSULTA').map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
         <button disabled={!availability.connected || availability.inUse || !patientId || starting || pendingReport} onClick={async()=>{
           setStarting(true);setControlError('');
           try {

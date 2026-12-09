@@ -66,6 +66,36 @@ export async function allowedPatient(u: Actor, id: string) {
         return fail(404, 'Paciente no disponible');
     return patient;
 }
+// Acceso de solo consulta concedido por un administrador al terapeuta.
+export const approvedAccess = (u: Actor): Prisma.PatientWhereInput => ({
+    accessRequests: { some: { requesterId: u.id, status: 'APROBADA', OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } },
+});
+// Pacientes que puede CONSULTAR: los suyos (patientScope) mas los que tienen un acceso aprobado.
+// Las acciones de escritura (editar, iniciar terapia) siguen usando patientScope/allowedPatient.
+export function readablePatientScope(u: Actor): Prisma.PatientWhereInput {
+    if (u.accessLevel !== 'TERAPEUTA')
+        return patientScope(u);
+    return { institutionId: u.institutionId, OR: [{ assignments: { some: { specialistId: u.id } } }, approvedAccess(u)] };
+}
+export async function readablePatient(u: Actor, id: string) {
+    const patient = await prisma.patient.findFirst({ where: { AND: [{ id }, readablePatientScope(u)] } });
+    if (!patient)
+        return fail(404, 'Paciente no disponible');
+    return patient;
+}
+// Terapias visibles. Un terapeuta ve solo las que el realizo, salvo que un
+// administrador le haya aprobado el acceso a ese paciente.
+export function sessionScope(u: Actor): Prisma.ClinicalSessionWhereInput {
+    if (u.accessLevel !== 'TERAPEUTA')
+        return { patient: patientScope(u) };
+    return { patient: { institutionId: u.institutionId }, OR: [{ specialistId: u.id }, { patient: approvedAccess(u) }] };
+}
+export async function readableSession(u: Actor, id: string) {
+    const session = await prisma.clinicalSession.findFirst({ where: { AND: [{ id }, sessionScope(u)] } });
+    if (!session)
+        return fail(404, 'Sesion no disponible');
+    return session;
+}
 export async function audit(u: Actor, action: string, resource: string, result = 'SUCCESS', tx: Pick<typeof prisma, 'auditLog'> = prisma, institutionId = u.institutionId) {
     await tx.auditLog.create({ data: { actorId: u.id, actorName: u.name, institutionId, action, resource, result } });
 }
