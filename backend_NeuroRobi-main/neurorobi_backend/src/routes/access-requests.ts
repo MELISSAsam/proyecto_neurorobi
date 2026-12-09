@@ -3,6 +3,7 @@
 import { Router } from 'express';
 import { prisma } from '../shared/db';
 import { authenticate, actor, audit, fail, managerOnly, institutionScope, approvedAccess, type Actor } from '../shared/security';
+import { ageFrom } from '../shared/patient-data';
 
 const router = Router();
 router.use(authenticate);
@@ -39,7 +40,7 @@ router.get('/candidates', async (_req, res) => {
     const patients = await prisma.patient.findMany({
         where: { institutionId: u.institutionId, NOT: [{ assignments: { some: { specialistId: u.id } } }, approvedAccess(u)] },
         select: {
-            id: true, name: true, age: true,
+            id: true, name: true, birthDate: true,
             assignments: { select: { specialist: { select: { name: true } } } },
             accessRequests: { where: { requesterId: u.id, status: 'PENDIENTE' }, select: { id: true } },
             _count: { select: { sessions: true } },
@@ -47,7 +48,7 @@ router.get('/candidates', async (_req, res) => {
         orderBy: { name: 'asc' },
     });
     res.json(patients.map(p => ({
-        id: p.id, name: p.name, age: p.age,
+        id: p.id, name: p.name, age: ageFrom(p.birthDate),
         therapists: p.assignments.map(a => a.specialist.name),
         sessions: p._count.sessions,
         pendingRequest: p.accessRequests.length > 0,

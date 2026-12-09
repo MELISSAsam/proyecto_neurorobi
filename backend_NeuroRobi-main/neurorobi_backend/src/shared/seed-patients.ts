@@ -1,5 +1,9 @@
 import { prisma } from './db';
 
+// Fecha de nacimiento aproximada para pacientes de demostración.
+const yearsAgo = (years: number) => { const d = new Date(); d.setUTCFullYear(d.getUTCFullYear() - years); return new Date(d.toISOString().slice(0, 10)); };
+const catalog = (name: string) => ({ connectOrCreate: { where: { name }, create: { name } } });
+
 export async function seedPatients() {
   if (process.env.NODE_ENV === 'production' || process.env.SEED_DEMO_DATA === 'false') return;
   try {
@@ -21,8 +25,8 @@ export async function seedPatients() {
     const patient1 = await prisma.patient.create({
       data: {
         name: 'Mateo Benítez',
-        age: 6,
-        diagnosis: 'Trastorno del Espectro Autista (TEA - Nivel 1)',
+        birthDate: yearsAgo(6),
+        diagnosis: catalog('Trastorno del Espectro Autista (TEA - Nivel 1)'),
         status: 'Listo para Consulta',
         initialObservation: 'Presenta hipersensibilidad táctil leve y conductas repetitivas de balanceo en momentos de sobreestimulación sensorial. Responde positivamente a estímulos propioceptivos suaves.',
         registeredAt: new Date(Date.now() - 7 * 24 * 3600 * 1000)
@@ -32,8 +36,8 @@ export async function seedPatients() {
     const patient2 = await prisma.patient.create({
       data: {
         name: 'Lucía Morales',
-        age: 8,
-        diagnosis: 'TDAH con Desregulación Sensorial',
+        birthDate: yearsAgo(8),
+        diagnosis: catalog('TDAH con Desregulación Sensorial'),
         status: 'Listo para Consulta',
         initialObservation: 'Dificultad para autorregulación emocional y atención sostenida. Inquietud motora y agitación cinemática en miembros superiores ante frustración.',
         registeredAt: new Date(Date.now() - 5 * 24 * 3600 * 1000)
@@ -43,8 +47,8 @@ export async function seedPatients() {
     const patient3 = await prisma.patient.create({
       data: {
         name: 'Santiago Ramos',
-        age: 5,
-        diagnosis: 'Parálisis Cerebral Infantil (Hemiparesia Leve)',
+        birthDate: yearsAgo(5),
+        diagnosis: catalog('Parálisis Cerebral Infantil (Hemiparesia Leve)'),
         status: 'Listo para Consulta',
         initialObservation: 'Requiere rehabilitación en agarre bimanual y sincronía táctil. Excelente disposición lúdica ante juguetes terapéuticos.',
         registeredAt: new Date(Date.now() - 3 * 24 * 3600 * 1000)
@@ -54,8 +58,8 @@ export async function seedPatients() {
     const patient4 = await prisma.patient.create({
       data: {
         name: 'Valentina Castro',
-        age: 7,
-        diagnosis: 'Trastorno de Procesamiento Sensorial (TPS)',
+        birthDate: yearsAgo(7),
+        diagnosis: catalog('Trastorno de Procesamiento Sensorial (TPS)'),
         status: 'Listo para Consulta',
         initialObservation: 'Búsqueda propioceptiva activa mediante presión profunda para calmar estados de hiperalerta. Manifiesta afecto positivo con el peluche terapéutico.',
         registeredAt: new Date(Date.now() - 1 * 24 * 3600 * 1000)
@@ -67,7 +71,6 @@ export async function seedPatients() {
       await prisma.clinicalSession.create({
         data: {
           patientId: patient1.id,
-          patientName: patient1.name,
           specialistId: specialistId,
           specialistRole: 'PSICOLOGIA_CLINICA',
           date: new Date(Date.now() - 2 * 24 * 3600 * 1000),
@@ -87,12 +90,12 @@ export async function seedPatients() {
           spikesCount: 1,
           sensorHistory: {
             create: [
-              { timestamp: '10:00:05', hugForce: 35, rotationX: 2, rotationY: -1, rotationZ: 0, heartRate: 78 },
-              { timestamp: '10:01:10', hugForce: 48, rotationX: 12, rotationY: 8, rotationZ: -4, heartRate: 82 },
-              { timestamp: '10:02:15', hugForce: 78, rotationX: 18, rotationY: 14, rotationZ: 6, heartRate: 105 },
-              { timestamp: '10:03:20', hugForce: 52, rotationX: 5, rotationY: 2, rotationZ: 1, heartRate: 88 },
-              { timestamp: '10:04:30', hugForce: 38, rotationX: 3, rotationY: 0, rotationZ: 0, heartRate: 80 },
-              { timestamp: '10:05:20', hugForce: 30, rotationX: 1, rotationY: 1, rotationZ: 0, heartRate: 76 }
+              { timestamp: '10:00:05', payload: { hugForce: 35, rotationX: 2, rotationY: -1, rotationZ: 0, heartRate: 78 } },
+              { timestamp: '10:01:10', payload: { hugForce: 48, rotationX: 12, rotationY: 8, rotationZ: -4, heartRate: 82 } },
+              { timestamp: '10:02:15', payload: { hugForce: 78, rotationX: 18, rotationY: 14, rotationZ: 6, heartRate: 105 } },
+              { timestamp: '10:03:20', payload: { hugForce: 52, rotationX: 5, rotationY: 2, rotationZ: 1, heartRate: 88 } },
+              { timestamp: '10:04:30', payload: { hugForce: 38, rotationX: 3, rotationY: 0, rotationZ: 0, heartRate: 80 } },
+              { timestamp: '10:05:20', payload: { hugForce: 30, rotationX: 1, rotationY: 1, rotationZ: 0, heartRate: 76 } }
             ]
           },
           spikesLog: {

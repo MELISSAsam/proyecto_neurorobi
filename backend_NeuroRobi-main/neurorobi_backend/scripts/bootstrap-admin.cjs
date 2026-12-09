@@ -35,7 +35,7 @@ async function main(){
   const {analyze}=require('../dist/shared/interactions.js');
   let cursor;
   for(;;){const batch=await prisma.clinicalSession.findMany({take:100,orderBy:{id:'asc'},...(cursor?{cursor:{id:cursor},skip:1}:{}),include:{sensorHistory:{orderBy:{id:'asc'}}}});if(!batch.length)break;
-   for(const s of batch){const readings=s.sensorHistory.map(r=>{try{return {...r,...JSON.parse(r.payload||'{}')};}catch{return r;}});const c=analyze(readings);await prisma.clinicalSession.update({where:{id:s.id},data:{pulses:c.contacts||0,squeezes:c.squeezes||0,shakes:c.shakes||0}});}cursor=batch[batch.length-1].id;
+   for(const s of batch){const readings=s.sensorHistory.map(r=>{try{return {...r,...(typeof r.payload==='string'?JSON.parse(r.payload||'{}'):(r.payload||{}))};}catch{return r;}});const c=analyze(readings);await prisma.clinicalSession.update({where:{id:s.id},data:{pulses:c.contacts||0,squeezes:c.squeezes||0,shakes:c.shakes||0}});}cursor=batch[batch.length-1].id;
   }
   await prisma.platformSetting.create({data:{key:'interactionCountsBackfilled',value:'true'}});
  }

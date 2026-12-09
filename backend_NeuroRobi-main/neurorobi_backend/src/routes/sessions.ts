@@ -14,13 +14,19 @@ const normalizeDeviceTypeForPrisma = (type: any): 'OSO' => {
   return 'OSO';
 };
 
+// Documento JSON de una lectura: sin deviceType (pertenece a la sesión).
+function readingPayload(s: Record<string, unknown>) {
+  const { deviceType: _deviceType, ...rest } = JSON.parse(JSON.stringify(s ?? {}));
+  return rest;
+}
+
 function mapSessionResponse(session: any) {
   if (!session) return null;
   return {
     id: session.id,
     patientId: session.patientId,
     deviceId: session.deviceId,
-    patientName: session.patientName,
+    patientName: session.patient?.name,
     date: session.date,
     durationSeconds: session.durationSeconds,
     specialistRole: session.specialistRole,
@@ -28,14 +34,15 @@ function mapSessionResponse(session: any) {
     specialistName: session.specialist?.name,
     notes: session.notes,
     deviceType: normalizeDeviceType(session.deviceType),
-    sensorHistory: (session.sensorHistory || []).map((reading: any) => ({
+    // El tipo de dispositivo es de la sesión; cada lectura es un documento JSON.
+    sensorHistory: (session.sensorHistory || []).map(({ payload, ...reading }: any) => ({
       ...reading,
-      ...(reading.payload ? JSON.parse(reading.payload) : {}),
-      deviceType: normalizeDeviceType(reading.deviceType)
+      ...(payload && typeof payload === 'object' ? payload : {}),
+      deviceType: normalizeDeviceType(session.deviceType)
     })),
     spikesLog: (session.spikesLog || []).map((spike: any) => ({
       ...spike,
-      deviceType: normalizeDeviceType(spike.deviceType)
+      deviceType: normalizeDeviceType(session.deviceType)
     })),
     metrics: {
       avgHeartRate: session.avgHeartRate,
@@ -64,6 +71,7 @@ router.get('/', async (req: Request, res: Response) => {
       where: {AND:[sessionScope(actor(res)), patientId?{patientId}:{}]},
       include: {
         specialist: { select: { name: true } },
+        patient: { select: { name: true } },
         sensorHistory: true,
         spikesLog: true
       },
@@ -95,6 +103,7 @@ router.get('/:id', async (req: Request, res: Response) => {
       where: { id },
       include: {
         specialist: { select: { name: true } },
+        patient: { select: { name: true } },
         sensorHistory: true,
         spikesLog: true
       }
@@ -105,14 +114,7 @@ router.get('/:id', async (req: Request, res: Response) => {
       return;
     }
 
-    // Using Feign Client to get patient data from Patient Service
-    const patient = await prisma.patient.findUnique({where:{id:session.patientId}});
-    const sessionWithPatient = {
-      ...session,
-      patient: patient ? { id: patient.id, name: patient.name, age: patient.age, diagnosis: patient.diagnosis } : null
-    };
-
-    res.json(mapSessionResponse(sessionWithPatient));
+    res.json(mapSessionResponse(session));
   } catch (error) {
     if(error instanceof Error && 'status' in error) throw error;
     console.error('[GET /sessions/:id]', error);
@@ -178,7 +180,6 @@ router.post('/', async (req: Request, res: Response) => {
         specialistId,
         deviceId,
         pulses:counts.contacts??0, squeezes:counts.squeezes??0, shakes:counts.shakes??0,
-        patientName: patient.name,
         durationSeconds: duration,
         specialistRole: user.accessLevel==='TERAPEUTA'?user.role:(specialistRole ?? 'PSICOLOGIA_CLINICA'),
         notes: notes ?? '',
@@ -195,13 +196,7 @@ router.post('/', async (req: Request, res: Response) => {
         sensorHistory: {
           create: safeSensorHistory.map((s) => ({
             timestamp: String(s['timestamp'] ?? ''),
-            deviceType: normalizeDeviceTypeForPrisma(s['deviceType'] || deviceType),
-            hugForce:  Number(s['hugForce'])  || 0,
-            rotationX: Number(s['rotationX']) || 0,
-            rotationY: Number(s['rotationY']) || 0,
-            rotationZ: Number(s['rotationZ']) || 0,
-            heartRate: -1,
-            payload: JSON.stringify(s)
+            payload: readingPayload(s)
           }))
         },
 
@@ -209,7 +204,6 @@ router.post('/', async (req: Request, res: Response) => {
           create: safeSpikesLog.map((sp) => ({
             ...(sp['id'] && typeof sp['id'] === 'string' ? { id: sp['id'] } : {}),
             timestamp: String(sp['timestamp'] ?? ''),
-            deviceType: normalizeDeviceTypeForPrisma(sp['deviceType'] || deviceType),
             type:      String(sp['type']      ?? ''),
             value:     Number(sp['value'])    || 0,
             alertText: String(sp['alertText'] ?? ''),
@@ -219,6 +213,7 @@ router.post('/', async (req: Request, res: Response) => {
       },
       include: {
         specialist: { select: { name: true } },
+        patient: { select: { name: true } },
         sensorHistory: true,
         spikesLog: true
       }

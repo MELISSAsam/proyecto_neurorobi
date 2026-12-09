@@ -1,5 +1,7 @@
 // One-time copy of an existing SQLite database into an already migrated,
 // empty PostgreSQL database. Set SQLITE_DATABASE_URL and DATABASE_URL privately.
+// Ya cumplio su funcion: solo es compatible con el esquema anterior a la
+// migracion 20261209000000_third_normal_form (edad y diagnostico como texto).
 require('dotenv').config();
 const Database = require('better-sqlite3');
 const { Client } = require('pg');

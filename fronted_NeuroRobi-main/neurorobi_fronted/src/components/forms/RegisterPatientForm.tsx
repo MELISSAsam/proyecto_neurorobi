@@ -2,6 +2,7 @@ import { ProtectedImage } from '../shared/ProtectedImage';
 import React, { useState, useRef } from 'react';
 import { usePatients } from '../../context/PatientContext';
 import type { Patient } from '../../types';
+import { birthDateError, todayISO } from '../../utils/date';
 import { UserPlus, Sparkles, User, ShieldAlert, Camera, X } from 'lucide-react';
 
 interface RegisterPatientFormProps {
@@ -14,7 +15,7 @@ export const RegisterPatientForm: React.FC<RegisterPatientFormProps> = ({ onSucc
 
   // Form states
   const [name, setName] = useState('');
-  const [age, setAge] = useState('');
+  const [birthDate, setBirthDate] = useState('');
   const [diagnosis, setDiagnosis] = useState<string | ''>('');
   const [customDiagnosis, setCustomDiagnosis] = useState('');
   const [showCustomInput, setShowCustomInput] = useState(false);
@@ -47,11 +48,8 @@ export const RegisterPatientForm: React.FC<RegisterPatientFormProps> = ({ onSucc
     if (!name.trim()) newErrors.name = 'El nombre completo es requerido.';
     else if (name.trim().length < 3) newErrors.name = 'El nombre debe tener al menos 3 caracteres.';
 
-    const ageNum = parseInt(age);
-    if (!age) newErrors.age = 'La edad es requerida.';
-    else if (isNaN(ageNum) || ageNum < 1 || ageNum > 120) {
-      newErrors.age = 'La edad debe ser un valor válido entre 1 y 120 años.';
-    }
+    const birthError = birthDateError(birthDate);
+    if (birthError) newErrors.birthDate = birthError;
 
     if (showCustomInput) {
       if (!customDiagnosis.trim()) newErrors.diagnosis = 'Escriba el diagnóstico personalizado.';
@@ -78,7 +76,7 @@ export const RegisterPatientForm: React.FC<RegisterPatientFormProps> = ({ onSucc
     try {
       const result = await registerPatient(
         name.trim(),
-        parseInt(age),
+        birthDate,
         finalDiagnosis,
         observation.trim(),
         profileImage
@@ -87,7 +85,7 @@ export const RegisterPatientForm: React.FC<RegisterPatientFormProps> = ({ onSucc
       if (result) {
         // Reset Form
         setName('');
-        setAge('');
+        setBirthDate('');
         setDiagnosis('');
         setCustomDiagnosis('');
         setShowCustomInput(false);
@@ -206,26 +204,24 @@ export const RegisterPatientForm: React.FC<RegisterPatientFormProps> = ({ onSucc
         {/* Two Columns for Age and Diagnosis */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           
-          {/* Age */}
+          {/* Fecha de nacimiento (la edad se calcula sola) */}
           <div>
-            <label htmlFor="reg-age" className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1.5">
-              Edad (Años)
+            <label htmlFor="reg-birthdate" className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1.5">
+              Fecha de nacimiento
             </label>
             <input
-              id="reg-age"
-              type="number"
-              min="1"
-              max="120"
-              placeholder="Ej. 8"
-              value={age}
-              onChange={(e) => setAge(e.target.value)}
+              id="reg-birthdate"
+              type="date"
+              max={todayISO()}
+              value={birthDate}
+              onChange={(e) => setBirthDate(e.target.value)}
               className={`w-full px-4 py-2 text-sm bg-slate-50 hover:bg-slate-50/50 border rounded-xl focus:outline-none focus:ring-2 transition-all ${
-                errors.age 
-                  ? 'border-rose-300 focus:ring-rose-500 focus:border-rose-400' 
+                errors.birthDate
+                  ? 'border-rose-300 focus:ring-rose-500 focus:border-rose-400'
                   : 'border-slate-100 focus:ring-teal-500 focus:border-teal-400'
               }`}
             />
-            {errors.age && <p className="text-[11px] text-rose-500 font-semibold mt-1 flex items-center gap-1"><ShieldAlert size={10} /> {errors.age}</p>}
+            {errors.birthDate && <p className="text-[11px] text-rose-500 font-semibold mt-1 flex items-center gap-1"><ShieldAlert size={10} /> {errors.birthDate}</p>}
           </div>
 
           {/* Diagnosis */}

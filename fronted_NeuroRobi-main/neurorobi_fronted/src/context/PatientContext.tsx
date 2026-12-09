@@ -10,8 +10,8 @@ interface PatientContextType {
   activePatient: Patient | null;
   sessions: ClinicalSession[];
   activeSession: ClinicalSession | null;
-  registerPatient: (name: string, age: number, diagnosis: ClinicalDiagnosis, initialObservation: string, profileImage: File | null) => Promise<Patient | undefined>;
-  updatePatient: (id: string, name: string, age: number, diagnosis: ClinicalDiagnosis, initialObservation: string, profileImage: File | null) => Promise<Patient | undefined>;
+  registerPatient: (name: string, birthDate: string, diagnosis: ClinicalDiagnosis, initialObservation: string, profileImage: File | null) => Promise<Patient | undefined>;
+  updatePatient: (id: string, name: string, birthDate: string, diagnosis: ClinicalDiagnosis, initialObservation: string, profileImage: File | null) => Promise<Patient | undefined>;
   deletePatient: (id: string) => Promise<boolean>;
   startSession: (patientId: string) => void;
   endSession: (notes: string, durationSeconds: number, metrics: any, sensorHistory: any[], spikesLog: any[], deviceType?: 'oso' | 'oso') => void;
@@ -63,7 +63,7 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Register New Patient
   const registerPatient = async (
     name: string,
-    age: number,
+    birthDate: string,
     diagnosis: ClinicalDiagnosis,
     initialObservation: string,
     profileImage: File | null
@@ -71,7 +71,7 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       const formData = new FormData();
       formData.append('name', name);
-      formData.append('age', age.toString());
+      formData.append('birthDate', birthDate);
       formData.append('diagnosis', diagnosis);
       formData.append('initialObservation', initialObservation);
       if (profileImage) {
@@ -93,7 +93,7 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updatePatient = async (
     id: string,
     name: string,
-    age: number,
+    birthDate: string,
     diagnosis: ClinicalDiagnosis,
     initialObservation: string,
     profileImage: File | null
@@ -101,7 +101,7 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       const formData = new FormData();
       formData.append('name', name);
-      formData.append('age', age.toString());
+      formData.append('birthDate', birthDate);
       formData.append('diagnosis', diagnosis);
       formData.append('initialObservation', initialObservation);
       if (profileImage) {

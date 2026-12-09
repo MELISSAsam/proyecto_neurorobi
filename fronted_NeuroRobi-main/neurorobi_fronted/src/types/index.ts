@@ -13,7 +13,9 @@ export type PatientStatus =
 export interface Patient {
   id: string;
   name: string;
+  // Calculada por el servidor a partir de birthDate.
   age: number;
+  birthDate: string; // AAAA-MM-DD
   diagnosis: ClinicalDiagnosis;
   status: PatientStatus;
   initialObservation: string;

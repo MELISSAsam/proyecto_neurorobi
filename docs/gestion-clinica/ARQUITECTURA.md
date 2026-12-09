@@ -373,4 +373,19 @@ El sistema actual usa el esquema Prisma `public` (`Specialist`, `Patient`, `Clin
 | 4. Expediente | `notas_sesion` (SOAP, firma), adjuntos, diagnósticos CIE, contactos | Notas de evolución formales y archivos |
 | 5. Reportes | `reportes`, generación de PDF y XLSX en el servidor, certificados | Reportes de progreso descargables |
 
+**Ya aplicado en producción:**
+- Fase 1, con la tabla `AccessRequest`.
+- Normalización a 3FN del esquema actual (migración `20261209000000_third_normal_form`):
+  - catálogo `Diagnosis` con llave foránea desde `Patient`;
+  - `Patient.birthDate` en lugar de la edad;
+  - se eliminaron `ClinicalSession.patientName` y los `deviceType` y valores repetidos de `SensorReading` y `SpikesLogItem`;
+  - las lecturas del oso pasaron a un solo documento JSONB;
+  - se agregaron llaves foráneas en `TelemetryPacket.patientId`, `NeuroDevice.leasePatientId` y `NeuroDevice.leaseOwnerId`.
+
+  Se conservaron dos campos a propósito, porque no son copias de otra tabla:
+  - `ClinicalSession.specialistRole` es la especialidad con la que se hizo esa terapia;
+  - `AuditLog.actorName` es una foto histórica que debe sobrevivir aunque se borre el usuario.
+
+  Los totales `pulses`, `squeezes` y `shakes` son valores calculados que se guardan para no recalcular cada lectura en los reportes. No rompen la 3FN porque no dependen de otro atributo de la misma fila.
+
 Cada fase es una migración de Prisma independiente (`prisma/migrations-postgresql/`) que se aplica sola en Railway con el *pre-deploy* que ya existe. Antes de cada fase se toma una copia de seguridad de PostgreSQL.

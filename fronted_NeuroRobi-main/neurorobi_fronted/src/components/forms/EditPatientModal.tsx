@@ -3,6 +3,7 @@ import React, { useState, useRef } from 'react';
 import ReactDOM from 'react-dom';
 import { usePatients } from '../../context/PatientContext';
 import type { Patient } from '../../types';
+import { birthDateError, todayISO } from '../../utils/date';
 import {
   X, User, ShieldAlert, Save, Undo, Camera
 } from 'lucide-react';
@@ -24,7 +25,7 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
   const standardDiagnoses = ['TDAH', 'Trastorno de Integración Sensorial', 'Ansiedad Infantil'];
 
   const [editName, setEditName] = useState(patient.name);
-  const [editAge, setEditAge] = useState(patient.age.toString());
+  const [editBirthDate, setEditBirthDate] = useState(patient.birthDate || '');
   const [editDiagnosis, setEditDiagnosis] = useState(
     standardDiagnoses.includes(patient.diagnosis) ? patient.diagnosis : 'custom'
   );
@@ -57,9 +58,8 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
     if (!editName.trim()) newErrors.name = 'El nombre es requerido.';
     else if (editName.trim().length < 3) newErrors.name = 'Mínimo 3 caracteres.';
 
-    const ageNum = parseInt(editAge);
-    if (!editAge) newErrors.age = 'La edad es requerida.';
-    else if (isNaN(ageNum) || ageNum < 1 || ageNum > 120) newErrors.age = 'Edad inválida (1–120).';
+    const birthError = birthDateError(editBirthDate);
+    if (birthError) newErrors.birthDate = birthError;
 
     if (showCustomInput) {
       if (!editCustomDiagnosis.trim()) newErrors.diagnosis = 'Escriba el diagnóstico.';
@@ -84,7 +84,7 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
     const updated = await updatePatient(
       patient.id,
       editName.trim(),
-      parseInt(editAge),
+      editBirthDate,
       finalDiagnosis,
       editObservation.trim(),
       profileImage
@@ -197,19 +197,20 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
               {errors.name && <p className="text-[10px] text-rose-500 font-semibold mt-1 flex items-center gap-1"><ShieldAlert size={10} />{errors.name}</p>}
             </div>
 
-            {/* Edad + Diagnóstico */}
+            {/* Fecha de nacimiento + Diagnóstico */}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1.5">Edad (Años)</label>
+                <label htmlFor="edit-birthdate" className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1.5">Fecha de nacimiento</label>
                 <input
-                  type="number" min="1" max="120"
-                  value={editAge}
-                  onChange={(e) => setEditAge(e.target.value)}
+                  id="edit-birthdate"
+                  type="date" max={todayISO()}
+                  value={editBirthDate}
+                  onChange={(e) => setEditBirthDate(e.target.value)}
                   className={`w-full px-4 py-2.5 text-sm bg-slate-50 border rounded-xl focus:outline-none focus:ring-2 transition-all ${
-                    errors.age ? 'border-rose-300 focus:ring-rose-400' : 'border-slate-200 focus:ring-teal-500 focus:border-teal-400'
+                    errors.birthDate ? 'border-rose-300 focus:ring-rose-400' : 'border-slate-200 focus:ring-teal-500 focus:border-teal-400'
                   }`}
                 />
-                {errors.age && <p className="text-[10px] text-rose-500 font-semibold mt-1 flex items-center gap-1"><ShieldAlert size={10} />{errors.age}</p>}
+                {errors.birthDate && <p className="text-[10px] text-rose-500 font-semibold mt-1 flex items-center gap-1"><ShieldAlert size={10} />{errors.birthDate}</p>}
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1.5">Diagnóstico</label>

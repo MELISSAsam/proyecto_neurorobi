@@ -26,8 +26,10 @@ enum AccessLevel {
 model Patient {
   id                 String            @id @default(uuid())
   name               String
-  age                Int
-  diagnosis          String
+  // La edad no se guarda: se calcula desde la fecha de nacimiento.
+  birthDate          DateTime          @db.Date
+  diagnosisId        Int
+  diagnosis          Diagnosis         @relation(fields: [diagnosisId], references: [id])
   status             String            @default("Listo para Consulta")
   initialObservation String
   profileImageUrl    String?
@@ -37,7 +39,17 @@ model Patient {
   accessRequests AccessRequest[]
   registeredAt       DateTime          @default(now())
   sessions           ClinicalSession[]
+  telemetryPackets   TelemetryPacket[]
+  leasedDevices      NeuroDevice[]
   @@index([institutionId])
+  @@index([diagnosisId])
+}
+
+// Catálogo de diagnósticos (antes texto libre repetido en cada paciente).
+model Diagnosis {
+  id       Int       @id @default(autoincrement())
+  name     String    @unique
+  patients Patient[]
 }
 
 enum DeviceType {
@@ -47,9 +59,10 @@ enum DeviceType {
 model ClinicalSession {
   id                  String          @id @default(uuid())
   patientId           String
-  patientName         String
   date                DateTime        @default(now())
   durationSeconds     Int
+  // Especialidad con la que se realizó ESTA terapia (un administrador puede
+  // elegirla). No depende del terapeuta actual: es un dato de la sesión.
   specialistRole      String
   notes               String
   deviceType          DeviceType      @default(OSO)
@@ -87,13 +100,9 @@ model SensorReading {
   id          Int             @id @default(autoincrement())
   sessionId   String
   timestamp   String
-  deviceType  DeviceType      @default(OSO)
-  hugForce    Float
-  rotationX   Float
-  rotationY   Float
-  rotationZ   Float
-  payload     String?
-  heartRate   Float
+  // Lectura completa del oso (un documento JSONB). El tipo de dispositivo se
+  // obtiene de la sesión; la fuerza y rotaciones ya vienen dentro del documento.
+  payload     Json
 
   session     ClinicalSession @relation(fields: [sessionId], references: [id])
   @@index([sessionId])
@@ -103,7 +112,6 @@ model SpikesLogItem {
   id          String          @id @default(uuid())
   sessionId   String
   timestamp   String
-  deviceType  DeviceType      @default(OSO)
   type        String
   value       Float
   alertText   String
@@ -140,6 +148,7 @@ model Specialist {
   assignments PatientAssignment[]
   accessRequests AccessRequest[] @relation("AccessRequester")
   reviewedAccessRequests AccessRequest[] @relation("AccessReviewer")
+  leasedDevices NeuroDevice[]
   createdAt       DateTime          @default(now())
   @@index([institutionId, accessLevel, active])
 }
@@ -191,7 +200,9 @@ model NeuroDevice {
   lastSeenAt DateTime?
   createdAt DateTime @default(now())
   leasePatientId String?
+  leasePatient Patient? @relation(fields: [leasePatientId], references: [id], onDelete: SetNull)
   leaseOwnerId String?
+  leaseOwner Specialist? @relation(fields: [leaseOwnerId], references: [id], onDelete: SetNull)
   leaseVersion Int?
   leaseControllerId String?
   leaseExpiresAt DateTime?
@@ -234,6 +245,7 @@ model TelemetryPacket {
   deviceId String?
   device NeuroDevice? @relation(fields: [deviceId], references: [id])
   patientId String?
+  patient Patient? @relation(fields: [patientId], references: [id], onDelete: Cascade)
   payload Json
   @@index([receivedAt])
   @@index([patientId])
