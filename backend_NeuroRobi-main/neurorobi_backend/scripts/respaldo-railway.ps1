@@ -1,4 +1,4 @@
-# Respaldo completo de la base PostgreSQL de Railway en esta computadora.
+﻿# Respaldo completo de la base PostgreSQL de Railway en esta computadora.
 # El plan Hobby de Railway no permite crear backups: este script los reemplaza.
 #
 # Uso (PowerShell, desde la carpeta neurorobi_backend):
