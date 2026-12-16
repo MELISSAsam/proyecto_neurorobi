@@ -4,20 +4,23 @@ const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
+const { createTestDatabase } = require('./test-db.cjs');
 const root = path.resolve(__dirname, '..');
 const data = mkdtempSync(path.join(tmpdir(), 'neurorobi-deploy-'));
 const env = { ...process.env, NODE_ENV: 'production', SEED_DEMO_DATA: 'false',
-  DATABASE_URL: `file:${path.join(data, 'test.db').replaceAll('\\', '/')}`,
+  DATABASE_URL: '',
   UPLOADS_DIR: path.join(data, 'uploads'), JWT_SECRET: 'isolated-test-secret-with-at-least-32-characters',
   INITIAL_ADMIN_EMAIL: 'deploy@example.test', INITIAL_ADMIN_PASSWORD: 'isolated-password-123',
   MULTI_USER_ENABLED: 'false', SUPERADMIN_EMAIL:'', SUPERADMIN_PASSWORD:'', LEGACY_DEVICE_ID:'oso-principal', SINGLE_USER_USERNAME: 'melissa', SINGLE_USER_PASSWORD: 'isolated-test-password',
-  TELEMETRY_API_KEY: 'isolated-device-key', THERAPY_LEASE_MS: '1000', PORT: '43101', REGISTRY_PORT: '43100',
+  TELEMETRY_API_KEY: 'isolated-device-key', THERAPY_LEASE_MS: '5000', PORT: '43101', REGISTRY_PORT: '43100',
   AUTH_PORT: '43102', PATIENT_PORT: '43103', SESSION_PORT: '43104', TELEMETRY_PORT: '43105',
   REGISTRY_URL: 'http://127.0.0.1:43100', SERVICE_HOSTNAME: '127.0.0.1',
   AUTH_SERVICE_URL: 'http://127.0.0.1:43102', PATIENT_SERVICE_URL: 'http://127.0.0.1:43103',
   SESSION_SERVICE_URL: 'http://127.0.0.1:43104', TELEMETRY_SERVICE_URL: 'http://127.0.0.1:43105' };
 const children = [];
+let testDb = null;
 let logs = '';
+const packetCount = async () => (await testDb.query('SELECT COUNT(*)::int AS total FROM "TelemetryPacket"'))[0].total;
 const base = 'http://127.0.0.1:43101';
 async function request(route, options = {}, status = 200) {
   const res = await fetch(base + route, { ...options, signal: AbortSignal.timeout(12000) });
@@ -26,6 +29,9 @@ async function request(route, options = {}, status = 200) {
   return body;
 }
 async function main() {
+  testDb = await createTestDatabase();
+  env.DATABASE_URL = testDb.url;
+  env.DATABASE_URL_UNPOOLED = testDb.directUrl;
   for (const script of ['migrate.cjs', 'bootstrap-admin.cjs', 'bootstrap-admin.cjs']) {
     const result = spawnSync(process.execPath, [path.join('scripts', script)], { cwd: root, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -65,7 +71,7 @@ async function main() {
   const updated = await request(`/api/auth/profile/${login.user.id}`, { method: 'PUT', headers: { Authorization: headers.Authorization }, body: profile });
   assert.equal((await fetch(base + updated.profileImageUrl)).status,404);assert.ok((await fetch(base + '/api/media/' + updated.profileImageUrl.split('/').pop(),{headers:{Authorization:headers.Authorization}})).ok);
   await request('/api/auth/profile/other-user', { method: 'PUT', headers, body: '{}' }, 403);
-  const patient = await request('/api/patients', { method: 'POST', headers, body: JSON.stringify({ name: 'Smoke Patient', age: 8, diagnosis: 'TEA', initialObservation: 'Test' }) }, 201);
+  const patient = await request('/api/patients', { method: 'POST', headers, body: JSON.stringify({ name: 'Smoke Patient', birthDate: '2018-03-10', diagnosis: 'TEA', initialObservation: 'Test' }) }, 201);
   assert.ok(patient.id);
   const session = await request('/api/sessions', { method: 'POST', headers, body: JSON.stringify({
     patientId: patient.id, specialistId: login.user.id, durationSeconds: 60, metrics: {}, notes: 'Smoke session', sensorHistory: [{ timestamp: '12:00:00', flexIzq: 750, apreton: true, switchIzq: true, switchDer: false, mpu: true, accX: 0.1, accY: 0.2, accZ: 1, giroX: 3, giroY: 0, giroZ: 0, movimiento: 1 }]
@@ -82,37 +88,31 @@ async function main() {
   const deviceHeaders = { 'Content-Type': 'application/json', 'x-device-key': env.TELEMETRY_API_KEY };
   const standby = await request('/api/telemetry', { method: 'POST', headers: deviceHeaders, body: JSON.stringify({ deviceType: 'oso', heartbeat: true }) });
   assert.equal(standby.therapyActive, false); assert.equal(standby.stored, false);
-  const idleDb = new (require('better-sqlite3'))(path.join(data, 'test.db'));
-  const countBefore = idleDb.prepare('SELECT COUNT(*) AS total FROM TelemetryPacket').get().total;
+  const countBefore = await packetCount();
   const ignored = await request('/api/telemetry', { method: 'POST', headers: deviceHeaders, body: JSON.stringify({ flexIzq: 900, apreton: true }) });
   assert.equal(ignored.stored, false);
-  assert.equal(idleDb.prepare('SELECT COUNT(*) AS total FROM TelemetryPacket').get().total, countBefore);
-  idleDb.close();
+  assert.equal(await packetCount(), countBefore);
   const controllerId = 'smoke-controller-123';
   const started = await request('/api/telemetry/control', { method: 'POST', headers, body: JSON.stringify({ action: 'start', patientId: patient.id, controllerId }) });
   assert.equal(started.therapyActive, true);
   await request('/api/telemetry/control', { method: 'POST', headers, body: JSON.stringify({ action: 'start', patientId: patient.id, controllerId: 'another-controller' }) }, 409);
   await request('/api/telemetry/control', { method: 'POST', headers, body: JSON.stringify({ action: 'stop', controllerId: 'another-controller' }) }, 409);
   await request('/api/telemetry', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-device-key': env.TELEMETRY_API_KEY }, body: JSON.stringify({ deviceType: 'oso', flexIzq: 750, apreton: true, switchIzq: true, switchDer: false, mpu: true, giroX: 3, giroY: 0, giroZ: 0, movimiento: 1 }) });
-  const db = new (require('better-sqlite3'))(path.join(data, 'test.db'));
-  const stored = db.prepare('SELECT payload FROM TelemetryPacket ORDER BY id DESC LIMIT 1').get();
-  assert.equal(JSON.parse(stored.payload).flexIzq, 750);
-  assert.equal(JSON.parse(stored.payload).mpu, true);
-  assert.ok(Number.isFinite(Date.parse(JSON.parse(stored.payload).receivedAt)));
-  assert.equal(JSON.parse(stored.payload).hugForce, 100);
-  assert.equal(JSON.parse(stored.payload).flexDer, undefined);
-  assert.equal(JSON.parse(stored.payload).nivelDer, undefined);
-  db.close();
+  const [stored] = await testDb.query('SELECT payload FROM "TelemetryPacket" ORDER BY id DESC LIMIT 1');
+  assert.equal(stored.payload.flexIzq, 750);
+  assert.equal(stored.payload.mpu, true);
+  assert.ok(Number.isFinite(Date.parse(stored.payload.receivedAt)));
+  assert.equal(stored.payload.hugForce, 100);
+  assert.equal(stored.payload.flexDer, undefined);
+  assert.equal(stored.payload.nivelDer, undefined);
   await request('/api/telemetry/control', { method: 'POST', headers, body: JSON.stringify({ action: 'stop', controllerId }) });
   const stopped = await request('/api/telemetry', { method: 'POST', headers: deviceHeaders, body: JSON.stringify({ heartbeat: true }) });
   assert.equal(stopped.therapyActive, false);
   await request('/api/telemetry/control', { method: 'POST', headers, body: JSON.stringify({ action: 'start', patientId: patient.id, controllerId }) });
-  await new Promise(resolve => setTimeout(resolve, 1200));
+  await new Promise(resolve => setTimeout(resolve, 5500));
   const expired = await request('/api/telemetry', { method: 'POST', headers: deviceHeaders, body: JSON.stringify({ heartbeat: true }) });
   assert.equal(expired.therapyActive, false);
-  const finalDb = new (require('better-sqlite3'))(path.join(data, 'test.db'));
-  assert.equal(finalDb.prepare('SELECT COUNT(*) AS total FROM TelemetryPacket').get().total, countBefore + 1);
-  finalDb.close();
+  assert.equal(await packetCount(), countBefore + 1);
   const { io } = require(path.resolve(root, '../../fronted_NeuroRobi-main/neurorobi_fronted/node_modules/socket.io-client'));
   for (const transport of ['websocket', 'polling']) {
     await new Promise((resolve, reject) => {
@@ -149,4 +149,5 @@ async function main() {
 }
 main().catch(err => { console.error(err, logs); process.exitCode = 1; }).finally(async () => {
   await Promise.all(children.map(child => new Promise(resolve => { child.once('exit', resolve); if (!child.kill()) resolve(); })));
+  await testDb?.drop();
 });

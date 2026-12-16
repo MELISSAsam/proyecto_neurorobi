@@ -8,6 +8,7 @@ export default defineConfig({
     path: "prisma/migrations-postgresql",
   },
   datasource: {
-    url: process.env["DATABASE_URL"] ?? "postgresql://postgres:postgres@localhost:5432/neurorobi?schema=public",
+    // Migraciones y CLI usan la conexión directa (sin pooler); la app usa DATABASE_URL (pooled).
+    url: process.env["DATABASE_URL_UNPOOLED"] ?? process.env["DATABASE_URL"] ?? "postgresql://postgres:postgres@localhost:5432/neurorobi?schema=public",
   },
 });

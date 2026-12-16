@@ -1,10 +1,11 @@
 // Integration test: all accounts, records and keys below are synthetic and use a temporary database.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
-const {spawn,spawnSync}=require('node:child_process'),Database=require('better-sqlite3');
+const {spawn,spawnSync}=require('node:child_process');
+const {createTestDatabase}=require('./test-db.cjs');
 const root=path.resolve(__dirname,'..'),folder=fs.mkdtempSync(path.join(os.tmpdir(),'neurorobi-admin-'));
 const {io}=require(path.resolve(root,'../../fronted_NeuroRobi-main/neurorobi_fronted/node_modules/socket.io-client'));
-const env={...process.env,NODE_ENV:'production',SEED_DEMO_DATA:'false',MULTI_USER_ENABLED:'true',DATABASE_URL:`file:${path.join(folder,'test.db').replaceAll('\\','/')}`,UPLOADS_DIR:path.join(folder,'uploads'),JWT_SECRET:'qa-isolated-secret-with-at-least-32-characters',SINGLE_USER_USERNAME:'qa-super',SINGLE_USER_PASSWORD:'synthetic-super-password-123',SUPERADMIN_EMAIL:'',SUPERADMIN_PASSWORD:'',INITIAL_ADMIN_EMAIL:'',INITIAL_ADMIN_PASSWORD:'',LEGACY_DEVICE_ID:'oso-principal',TELEMETRY_API_KEY:'synthetic-legacy-device-key',THERAPY_LEASE_MS:'12000',PORT:'44101',REGISTRY_PORT:'44100',AUTH_PORT:'44102',PATIENT_PORT:'44103',SESSION_PORT:'44104',TELEMETRY_PORT:'44105',REGISTRY_URL:'http://127.0.0.1:44100',SERVICE_HOSTNAME:'127.0.0.1',AUTH_SERVICE_URL:'http://127.0.0.1:44102',PATIENT_SERVICE_URL:'http://127.0.0.1:44103',SESSION_SERVICE_URL:'http://127.0.0.1:44104',TELEMETRY_SERVICE_URL:'http://127.0.0.1:44105'};
-const base='http://127.0.0.1:44101',children=[],sockets=[];let logs='';
+const env={...process.env,NODE_ENV:'production',SEED_DEMO_DATA:'false',MULTI_USER_ENABLED:'true',DATABASE_URL:'',UPLOADS_DIR:path.join(folder,'uploads'),JWT_SECRET:'qa-isolated-secret-with-at-least-32-characters',SINGLE_USER_USERNAME:'qa-super',SINGLE_USER_PASSWORD:'synthetic-super-password-123',SUPERADMIN_EMAIL:'',SUPERADMIN_PASSWORD:'',INITIAL_ADMIN_EMAIL:'',INITIAL_ADMIN_PASSWORD:'',LEGACY_DEVICE_ID:'oso-principal',TELEMETRY_API_KEY:'synthetic-legacy-device-key',THERAPY_LEASE_MS:'12000',PORT:'44101',REGISTRY_PORT:'44100',AUTH_PORT:'44102',PATIENT_PORT:'44103',SESSION_PORT:'44104',TELEMETRY_PORT:'44105',REGISTRY_URL:'http://127.0.0.1:44100',SERVICE_HOSTNAME:'127.0.0.1',AUTH_SERVICE_URL:'http://127.0.0.1:44102',PATIENT_SERVICE_URL:'http://127.0.0.1:44103',SESSION_SERVICE_URL:'http://127.0.0.1:44104',TELEMETRY_SERVICE_URL:'http://127.0.0.1:44105'};
+const base='http://127.0.0.1:44101',children=[],sockets=[];let logs='',testDb=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function request(route,token,method='GET',body,status=200,other={}){
  const headers={...(token?{Authorization:`Bearer ${token}`} :{}),...(body!==undefined?{'Content-Type':'application/json'}:{}),...other};
@@ -19,24 +20,15 @@ async function createUser(superToken,email,accessLevel,institutionId){
  return {...u,...await login(email,password),password};
 }
 async function connect(token){return new Promise((resolve,reject)=>{const s=io(base,{transports:['websocket'],auth:{token},reconnection:false});sockets.push(s);const t=setTimeout(()=>reject(new Error('Socket timeout')),6000);s.once('connect',()=>{clearTimeout(t);resolve(s);});s.once('connect_error',e=>{clearTimeout(t);reject(e);});});}
-function migrationPreservesHistory(){
- const db=new Database(path.join(folder,'old-schema.db'));const migrations=path.join(root,'prisma/migrations');
- for(const name of fs.readdirSync(migrations).filter(n=>n!=='20261117000000_superadmin'&&fs.existsSync(path.join(migrations,n,'migration.sql'))).sort())db.exec(fs.readFileSync(path.join(migrations,name,'migration.sql'),'utf8'));
- db.prepare('INSERT INTO Specialist (id,email,password,name,role) VALUES (?,?,?,?,?)').run('legacy-specialist','legacy@example.test','synthetic-hash','Existing therapist','FISIOTERAPIA');
- db.prepare('INSERT INTO Patient (id,name,age,diagnosis,initialObservation) VALUES (?,?,?,?,?)').run('legacy-patient','Existing patient',8,'Synthetic diagnosis','Preserve notes');
- db.prepare('INSERT INTO ClinicalSession (id,patientId,patientName,durationSeconds,specialistRole,notes,specialistId) VALUES (?,?,?,?,?,?,?)').run('legacy-session','legacy-patient','Existing patient',10,'FISIOTERAPIA','Preserve session','legacy-specialist');
- db.exec(fs.readFileSync(path.join(migrations,'20261117000000_superadmin/migration.sql'),'utf8'));
- assert.equal(db.prepare('SELECT notes FROM ClinicalSession').get().notes,'Preserve session');assert.equal(db.prepare('SELECT institutionId FROM Patient').get().institutionId,'neurorobi-default');assert.equal(db.prepare('SELECT COUNT(*) AS n FROM PatientAssignment').get().n,1);assert.deepEqual(db.pragma('foreign_key_check'),[]);db.close();
-}
 async function main(){
- migrationPreservesHistory();
+  testDb=await createTestDatabase();env.DATABASE_URL=testDb.url;env.DATABASE_URL_UNPOOLED=testDb.directUrl;
  const vm=require('node:vm'),ts=require('typescript'),frontPath=path.resolve(root,'../../fronted_NeuroRobi-main/neurorobi_fronted/src/utils/interactions.ts'),front={};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(frontPath,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:front,require});
  const measurements=Array.from({length:1000},(_,i)=>({elapsedMs:i*100+(i>500?3000:0),apreton:i%20>10,switchIzq:i%10>5,switchDer:i%15>10,mpu:true,movimiento:i%30>25?70:0}));
  assert.equal(JSON.stringify(front.analyze(measurements)),JSON.stringify(require('../dist/shared/interactions').analyze(measurements)));
 
  for(const script of ['migrate.cjs','bootstrap-admin.cjs','bootstrap-admin.cjs']){const r=spawnSync(process.execPath,[`scripts/${script}`],{cwd:root,env,encoding:'utf8',windowsHide:true});assert.equal(r.status,0,r.stdout+r.stderr);}
- const db=new Database(path.join(folder,'test.db'));assert.equal(db.prepare("SELECT COUNT(*) AS n FROM Specialist WHERE accessLevel='SUPERADMINISTRADOR'").get().n,1);db.close();
+  assert.equal((await testDb.query(`SELECT COUNT(*)::int AS n FROM "Specialist" WHERE "accessLevel"='SUPERADMINISTRADOR'`))[0].n,1);
  for(const service of ['service-registry','auth-service','patient-service','session-service','telemetry-service','api-gateway']){const p=spawn(process.execPath,[`dist/services/${service}/index.js`],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']});children.push(p);p.stdout.on('data',x=>{logs=(logs+x).slice(-20000);});p.stderr.on('data',x=>{logs=(logs+x).slice(-20000);});}
  let ready=false;for(let i=0;i<50;i++){try{await request('/health');ready=true;break;}catch{}await sleep(300);}assert.ok(ready,'Services not ready');
  await request('/api/admin/overview',null,'GET',undefined,401);
@@ -47,7 +39,7 @@ async function main(){
  await request(`/api/admin/users/${superUser.user.id}`,adminA.token,'PATCH',{active:false},403);
  await request(`/api/admin/users?institutionId=${B}`,adminA.token,'GET',undefined,403);
  await request('/api/admin/users',st,'POST',{name:'Duplicate',email:'ADMIN-A@EXAMPLE.TEST',password:'synthetic-password-123',accessLevel:'ADMINISTRADOR',institutionId:A},409);
- const pA=await request('/api/patients',adminA.token,'POST',{name:'Synthetic private patient A',age:8,diagnosis:'Synthetic private diagnosis A'},201),pB=await request('/api/patients',adminB.token,'POST',{name:'Synthetic private patient B',age:9,diagnosis:'Synthetic private diagnosis B'},201);
+ const pA=await request('/api/patients',adminA.token,'POST',{name:'Synthetic private patient A',birthDate:'2017-05-20',diagnosis:'Synthetic private diagnosis A'},201),pB=await request('/api/patients',adminB.token,'POST',{name:'Synthetic private patient B',birthDate:'2016-09-14',diagnosis:'Synthetic private diagnosis B'},201);
  assert.equal((await request('/api/patients',st)).length,1);await request(`/api/patients/${pA.id}`,st);await request(`/api/patients/${pB.id}`,st,'GET',undefined,404);await request('/api/admin/assignments',st);
  await request(`/api/patients/${pB.id}`,adminA.token,'GET',undefined,404);assert.equal((await request('/api/patients',adminA.token)).length,1);
  await request(`/api/patients/${pA.id}`,ta.token,'GET',undefined,404);
@@ -97,7 +89,7 @@ async function main(){
  const up=await fetch(base+`/api/auth/profile/${superUser.user.id}`,{method:'PUT',headers:{Authorization:`Bearer ${st}`},body:photo});assert.equal(up.status,200);const profile=await up.json(),media='/api/media/'+profile.profileImageUrl.split('/').pop();assert.equal((await fetch(base+media)).status,401);assert.equal((await fetch(base+media,{headers:{Authorization:`Bearer ${st}`}})).status,200);assert.equal((await fetch(base+profile.profileImageUrl)).status,404);
  await request('/api/admin/settings',st,'PUT',{key:'multiUserEnabled',value:false});await request('/api/auth/me',st,'GET',undefined,401);await request('/api/auth/login',null,'POST',{email:'admin-a@example.test',password:adminA.password},401);superUser=await login(env.SINGLE_USER_USERNAME,env.SINGLE_USER_PASSWORD);st=superUser.token;await request('/api/admin/settings',st,'PUT',{key:'multiUserEnabled',value:true});superUser=await login(env.SINGLE_USER_USERNAME,env.SINGLE_USER_PASSWORD);st=superUser.token;
  await request('/api/auth/logout',st,'POST',{});await request('/api/auth/me',st,'GET',undefined,401);
- console.log('PASS: migration preserves records; bootstrap is idempotent; user lifecycle; temporary passwords; institution isolation; assignments; clinical privacy; last-superadmin protection; two-device streaming; exclusive therapies; revocation; audit; private images; direct-service authorization.');
+ console.log('PASS: bootstrap is idempotent; user lifecycle; temporary passwords; institution isolation; assignments; clinical privacy; last-superadmin protection; two-device streaming; exclusive therapies; revocation; audit; private images; direct-service authorization.');
  console.log('Temporary QA artifacts:',folder);
 }
-main().catch(e=>{console.error(e.message);console.error(logs);process.exitCode=1;}).finally(async()=>{for(const s of sockets)s.close();await Promise.all(children.map(p=>new Promise(resolve=>{if(p.exitCode!==null)return resolve();p.once('exit',resolve);if(!p.kill())resolve();})));});
+main().catch(e=>{console.error(e.message);console.error(logs);process.exitCode=1;}).finally(async()=>{for(const s of sockets)s.close();await Promise.all(children.map(p=>new Promise(resolve=>{if(p.exitCode!==null)return resolve();p.once('exit',resolve);if(!p.kill())resolve();})));await testDb?.drop();});

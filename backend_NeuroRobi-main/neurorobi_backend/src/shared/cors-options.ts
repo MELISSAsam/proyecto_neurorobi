@@ -1,4 +1,5 @@
 import type { CorsOptions } from 'cors';
+import { HttpError } from './security';
 
 const configuredOrigins = (process.env.FRONTEND_URL || '')
   .split(',')
@@ -18,7 +19,7 @@ export const allowedCorsOrigins = [...new Set([
 export const corsOptions: CorsOptions = {
   origin(origin, callback) {
     if (!origin || allowedCorsOrigins.includes(origin)) return callback(null, true);
-    return callback(new Error('Origen no autorizado por CORS.'));
+    return callback(new HttpError(403, 'Origen no autorizado por CORS.'));
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-device-key', 'x-device-id'],
