@@ -108,7 +108,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
     const name = selectedPatient.name;
     const success = await deletePatient(selectedPatient.id);
     if (success) {
-      onShowSuccessToast(`✓ Expediente de ${name} eliminado correctamente`);
+      onShowSuccessToast(`✓ Expediente de ${name} archivado. Su historial clínico se conserva`);
       setShowDeleteConfirm(false);
       // Select next available patient
       const remaining = patients.filter(p => p.id !== selectedPatient.id);
@@ -236,6 +236,9 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                       <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-bold">
                         {selectedPatient.age} años
                       </span>
+                      {selectedPatient.birthDate && <span className="text-[10px] text-slate-500 font-semibold" title="Fecha de nacimiento">
+                        Nac. {selectedPatient.birthDate.split('-').reverse().join('/')}
+                      </span>}
                     </h2>
                     <div className="flex flex-wrap items-center gap-2 mt-1">
                       <span className="text-[11px] text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md font-bold">
@@ -312,7 +315,7 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                       className="flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-3 py-2 rounded-xl transition-all border border-transparent hover:border-rose-100 cursor-pointer ml-auto"
                     >
                       <Trash2 size={13} />
-                      Eliminar Paciente
+                      Archivar Paciente
                     </button>
                   </div>}
 
@@ -328,16 +331,16 @@ export const PatientManagement: React.FC<PatientManagementProps> = ({
                       <div className="flex items-start gap-3">
                         <AlertTriangle className="text-rose-500 shrink-0 mt-0.5" size={16} />
                         <div className="space-y-2">
-                          <h5 className="text-xs font-bold text-rose-800">¿Confirmar eliminación del paciente?</h5>
+                          <h5 className="text-xs font-bold text-rose-800">¿Archivar al paciente?</h5>
                           <p className="text-[11px] text-rose-600 leading-normal font-medium">
-                            Esta acción es irreversible. Se eliminará el expediente de <span className="font-bold">{selectedPatient.name}</span> junto con todas sus sesiones grabadas y datos de telemetría de forma permanente.
+                            El expediente de <span className="font-bold">{selectedPatient.name}</span> dejará de aparecer en las listas. Sus sesiones y datos de telemetría se conservan archivados y no se borran.
                           </p>
                           <div className="flex gap-2 pt-1">
                             <button
                               onClick={handleDeletePatient}
                               className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-[10px] uppercase tracking-wide transition-all shadow-xs cursor-pointer"
                             >
-                              Sí, eliminar permanentemente
+                              Sí, archivar paciente
                             </button>
                             <button
                               onClick={() => setShowDeleteConfirm(false)}

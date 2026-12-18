@@ -58,7 +58,7 @@ export function institutionScope(u: Actor, requested?: string): string | undefin
     return u.institutionId;
 }
 export function patientScope(u: Actor): Prisma.PatientWhereInput {
-    return { institutionId: u.institutionId, ...(u.accessLevel === 'TERAPEUTA' ? { assignments: { some: { specialistId: u.id } } } : {}) };
+    return { institutionId: u.institutionId, archivedAt: null, ...(u.accessLevel === 'TERAPEUTA' ? { assignments: { some: { specialistId: u.id } } } : {}) };
 }
 export async function allowedPatient(u: Actor, id: string) {
     const patient = await prisma.patient.findFirst({ where: { AND: [{ id }, patientScope(u)] } });
@@ -87,8 +87,8 @@ export async function readablePatient(u: Actor, id: string) {
 // administrador le haya aprobado el acceso a ese paciente.
 export function sessionScope(u: Actor): Prisma.ClinicalSessionWhereInput {
     if (u.accessLevel !== 'TERAPEUTA')
-        return { patient: patientScope(u) };
-    return { patient: { institutionId: u.institutionId }, OR: [{ specialistId: u.id }, { patient: approvedAccess(u) }] };
+        return { archivedAt: null, patient: patientScope(u) };
+    return { archivedAt: null, patient: { institutionId: u.institutionId, archivedAt: null }, OR: [{ specialistId: u.id }, { patient: approvedAccess(u) }] };
 }
 export async function readableSession(u: Actor, id: string) {
     const session = await prisma.clinicalSession.findFirst({ where: { AND: [{ id }, sessionScope(u)] } });
@@ -99,8 +99,9 @@ export async function readableSession(u: Actor, id: string) {
 export async function audit(u: Actor, action: string, resource: string, result = 'SUCCESS', tx: Pick<typeof prisma, 'auditLog'> = prisma, institutionId = u.institutionId) {
     await tx.auditLog.create({ data: { actorId: u.id, actorName: u.name, institutionId, action, resource, result } });
 }
-export async function auditClinical(u: Actor, resource: string) { if (u.accessLevel === 'SUPERADMINISTRADOR')
-    await audit(u, 'CLINICAL_READ', resource); }
+export async function auditClinical(u: Actor, resource: string) {
+    await audit(u, 'CLINICAL_READ', resource);
+}
 export function errorHandler(error: any, _req: Request, res: Response, _next: NextFunction) {
     if (error instanceof HttpError) {
         res.status(error.status).json({ error: error.message });

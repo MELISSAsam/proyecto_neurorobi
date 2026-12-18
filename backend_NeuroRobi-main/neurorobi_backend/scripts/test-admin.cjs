@@ -21,7 +21,7 @@ async function createUser(superToken,email,accessLevel,institutionId){
 }
 async function connect(token){return new Promise((resolve,reject)=>{const s=io(base,{transports:['websocket'],auth:{token},reconnection:false});sockets.push(s);const t=setTimeout(()=>reject(new Error('Socket timeout')),6000);s.once('connect',()=>{clearTimeout(t);resolve(s);});s.once('connect_error',e=>{clearTimeout(t);reject(e);});});}
 async function main(){
-  testDb=await createTestDatabase();env.DATABASE_URL=testDb.url;env.DATABASE_URL_UNPOOLED=testDb.directUrl;
+  testDb=await createTestDatabase();env.DATABASE_URL=testDb.url;
  const vm=require('node:vm'),ts=require('typescript'),frontPath=path.resolve(root,'../../fronted_NeuroRobi-main/neurorobi_fronted/src/utils/interactions.ts'),front={};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(frontPath,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:front,require});
  const measurements=Array.from({length:1000},(_,i)=>({elapsedMs:i*100+(i>500?3000:0),apreton:i%20>10,switchIzq:i%10>5,switchDer:i%15>10,mpu:true,movimiento:i%30>25?70:0}));

@@ -13,7 +13,10 @@ interface PatientContextType {
   registerPatient: (name: string, birthDate: string, diagnosis: ClinicalDiagnosis, initialObservation: string, profileImage: File | null) => Promise<Patient | undefined>;
   updatePatient: (id: string, name: string, birthDate: string, diagnosis: ClinicalDiagnosis, initialObservation: string, profileImage: File | null) => Promise<Patient | undefined>;
   deletePatient: (id: string) => Promise<boolean>;
-  startSession: (patientId: string) => void;
+  startSession: (patientId: string, serverSessionId?: string) => void;
+  drafts: SessionDraft[];
+  recoverDraft: (id: string) => Promise<void>;
+  discardDraft: (id: string) => Promise<void>;
   endSession: (notes: string, durationSeconds: number, metrics: any, sensorHistory: any[], spikesLog: any[], deviceType?: 'oso' | 'oso') => void;
   updateSessionNotes: (id: string, notes: string) => Promise<void>;
   archiveSession: (session: ClinicalSession) => Promise<void>;
@@ -22,6 +25,12 @@ interface PatientContextType {
   loadDemoSession: () => void;
   reloadRecords: () => void;
 }
+
+export interface SessionDraft { id: string; patientId: string; patientName: string; date: string; readings: number; spikes: number; }
+
+// Las sesiones creadas por el servidor al empezar la terapia tienen UUID;
+// las locales (demo) usan el prefijo "sess-" y se guardan como sesion nueva.
+const isServerDraft = (id: string) => !id.startsWith('sess-');
 
 const PatientContext = createContext<PatientContextType | undefined>(undefined);
 
@@ -35,6 +44,7 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [sessions, setSessions] = useState<ClinicalSession[]>([]);
   const [activePatient, setActivePatient] = useState<Patient | null>(null);
   const [activeSession, setActiveSession] = useState<ClinicalSession | null>(null);
+  const [drafts, setDrafts] = useState<SessionDraft[]>([]);
   // Cambiarlo vuelve a pedir pacientes y terapias (p. ej. tras aprobar un acceso).
   const [reloadKey, setReloadKey] = useState(0);
   const reloadRecords = () => setReloadKey(k => k + 1);
@@ -50,13 +60,16 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
         
         const sessionsRes = await axios.get(`${API_URL}/sessions`);
         if (!cancelled) setSessions(sessionsRes.data);
+
+        const draftsRes = await axios.get(`${API_URL}/sessions/drafts`);
+        if (!cancelled) setDrafts(draftsRes.data);
       } catch (err) {
         console.error("Failed to load initial data from backend", err);
         if (!cancelled) setRecordsError("No se pudieron cargar los registros del servidor. Comprueba la conexion y vuelve a iniciar sesion si ha caducado.");
       } finally { if (!cancelled) setIsLoadingRecords(false); }
     };
     if (user && !user.mustChangePassword && (user.accessLevel !== 'SUPERADMINISTRADOR' || user.clinicalRead)) void fetchData();
-    else { setActivePatient(null);setActiveSession(null);setPatients([]); setSessions([]); setIsLoadingRecords(false); setRecordsError(''); }
+    else { setActivePatient(null);setActiveSession(null);setPatients([]); setSessions([]); setDrafts([]); setIsLoadingRecords(false); setRecordsError(''); }
     return () => { cancelled = true; };
   }, [user, reloadKey]);
 
@@ -139,7 +152,7 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   // Start Therapy Session
-  const startSession = async (patientId: string) => {
+  const startSession = async (patientId: string, serverSessionId?: string) => {
     const patient = patients.find(p => p.id === patientId);
     if (!patient) return;
 
@@ -155,7 +168,7 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     // Create draft active session
     const draftSession: ClinicalSession = {
-      id: `sess-${Date.now()}`,
+      id: serverSessionId || `sess-${Date.now()}`,
       patientId: patient.id,
       patientName: patient.name,
       date: new Date().toISOString(),
@@ -219,13 +232,15 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Archive session in shared clinical history
   const archiveSession = async (session: ClinicalSession) => {
     try {
-      const payload = {
-        ...session,
-        specialistId: user?.id
-      };
+      // Si la sesion ya existe como borrador en el servidor (con sus lecturas),
+      // solo se cierra: no se reenvian ni duplican las lecturas.
+      const payload = isServerDraft(session.id)
+        ? { draftId: session.id, patientId: session.patientId, durationSeconds: session.durationSeconds, notes: session.notes, specialistRole: session.specialistRole, metrics: session.metrics }
+        : { ...session, specialistId: user?.id };
       const res = await axios.post(`${API_URL}/sessions`, payload);
       
-      setSessions(prev => [res.data, ...prev]);
+      setSessions(prev => [res.data, ...prev.filter(s => s.id !== res.data.id)]);
+      setDrafts(prev => prev.filter(d => d.id !== session.id));
 
       if (activePatient) {
         await axios.put(`${API_URL}/patients/${activePatient.id}/status`, { status: 'Sesión Completada' });
@@ -244,7 +259,29 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setActivePatient(null);
   };
 
+  const discardDraft = async (id: string) => {
+    await axios.post(`${API_URL}/sessions/${encodeURIComponent(id)}/discard`);
+    setDrafts(prev => prev.filter(d => d.id !== id));
+  };
+
+  // Reabre una terapia interrumpida con las lecturas guardadas en el servidor
+  // para revisar el informe y guardarlo.
+  const recoverDraft = async (id: string) => {
+    const { data } = await axios.get<ClinicalSession>(`${API_URL}/sessions/${encodeURIComponent(id)}`);
+    const patient = patients.find(p => p.id === data.patientId);
+    if (!patient) throw new Error('Paciente no disponible');
+    const received = data.sensorHistory.map(r => (r as { receivedAt?: string }).receivedAt).filter((v): v is string => !!v);
+    const endMs = received.length ? Date.parse(received[received.length - 1]) : Date.parse(data.date);
+    const durationSeconds = Math.max(0, Math.round((endMs - Date.parse(data.date)) / 1000));
+    setActivePatient(patient);
+    setActiveSession({ ...data, durationSeconds, completedAt: new Date().toISOString(), specialistName: data.specialistName || user?.name });
+  };
+
   const clearActiveSession = async () => {
+    // Terapia sin mediciones: el borrador vacio se descarta en el servidor.
+    if (activeSession && isServerDraft(activeSession.id) && !activeSession.completedAt) {
+      await discardDraft(activeSession.id).catch(() => {});
+    }
     if (activePatient) {
       try {
         await axios.put(`${API_URL}/patients/${activePatient.id}/status`, { status: 'Listo para Consulta' });
@@ -311,6 +348,9 @@ export const PatientProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updatePatient,
         deletePatient,
         startSession,
+        drafts,
+        recoverDraft,
+        discardDraft,
         endSession,
         archiveSession,
         updateSessionNotes,

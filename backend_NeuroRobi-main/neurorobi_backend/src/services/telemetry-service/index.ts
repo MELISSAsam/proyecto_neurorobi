@@ -17,7 +17,7 @@ const LEASE_MS = Math.max(1000, Number(process.env.THERAPY_LEASE_MS) || 12000);
 const deviceRoom = (id: string) => `device:${id}`, patientRoom = (id: string, deviceId: string) => `patient:${id}:device:${deviceId}`;
 const leaseValidationCache = new Map<string, { valid: boolean; expiresAt: number }>();
 const lastSeenWrites = new Map<string, number>();
-const clearLease = { leasePatientId: null, leaseOwnerId: null, leaseVersion: null, leaseControllerId: null, leaseExpiresAt: null, previousSqueeze: false, previousLeft: false, previousRight: false, previousShake: false };
+const clearLease = { leasePatientId: null, leaseOwnerId: null, leaseVersion: null, leaseControllerId: null, leaseExpiresAt: null, leaseSessionId: null, previousSqueeze: false, previousLeft: false, previousRight: false, previousShake: false };
 const status = (d: NeuroDevice) => ({ deviceId: d.id, deviceType: 'oso', name: d.name, connected: d.active && !!d.lastSeenAt && Date.now() - d.lastSeenAt.getTime() < 6000, therapyActive: !!d.leaseExpiresAt && d.leaseExpiresAt.getTime() > Date.now() });
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
 async function deviceForUser(res: express.Response, id: unknown) {
@@ -59,6 +59,8 @@ app.post('/api/telemetry/control', authenticate, async (req, res) => {
         const d = await deviceForUser(res, deviceId), active = await validLease(d);
         if (active && (d.leaseOwnerId !== u.id || d.leaseControllerId !== controllerId))
             fail(409, 'Este oso ya esta en uso');
+        if (action === 'start' && active && d.leaseSessionId && d.leasePatientId === patientId)
+            return { ...status(d), therapyActive: true, sessionId: d.leaseSessionId };
         if (action === 'stop') {
             await tx.neuroDevice.update({ where: { id: d.id }, data: clearLease });
             await audit(u, 'THERAPY_STOP', d.id, 'SUCCESS', tx);
@@ -77,17 +79,18 @@ app.post('/api/telemetry/control', authenticate, async (req, res) => {
             fail(409, 'Conecta el oso antes de empezar');
         if (active && d.leasePatientId !== patientId)
             fail(409, 'Finaliza la terapia anterior');
-        const updated = await tx.neuroDevice.updateMany({ where: { id: d.id, active: true, OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lte: new Date() } }, { leaseOwnerId: u.id, leaseControllerId: controllerId }] }, data: { ...clearLease, leasePatientId: patientId, leaseOwnerId: u.id, leaseVersion: u.sessionVersion, leaseControllerId: controllerId, leaseExpiresAt: new Date(Date.now() + LEASE_MS) } });
+        const session = await tx.clinicalSession.create({ data: { patientId, specialistId: u.id, deviceId: d.id, durationSeconds: 0, specialistRole: u.role, notes: '', completedAt: null } });
+        const updated = await tx.neuroDevice.updateMany({ where: { id: d.id, active: true, OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lte: new Date() } }, { leaseOwnerId: u.id, leaseControllerId: controllerId }] }, data: { ...clearLease, leasePatientId: patientId, leaseOwnerId: u.id, leaseVersion: u.sessionVersion, leaseControllerId: controllerId, leaseExpiresAt: new Date(Date.now() + LEASE_MS), leaseSessionId: session.id } });
         if (updated.count !== 1)
             fail(409, 'Este oso ya esta en uso');
-        await audit(u, 'THERAPY_START', d.id, 'SUCCESS', tx);
-        return { ...status(d), therapyActive: true };
+        await audit(u, 'THERAPY_START', session.id, 'SUCCESS', tx);
+        return { ...status(d), therapyActive: true, sessionId: session.id };
     });
     io.to(deviceRoom(result.deviceId)).emit('therapy-status', { deviceId: result.deviceId, active: result.therapyActive });
     res.json(result);
 });
 app.get('/api/stats', authenticate, async (_req, res) => {
-    const scope = patientScope(actor(res)), sessions = sessionScope(actor(res));
+    const scope = patientScope(actor(res)), sessions = { AND: [sessionScope(actor(res)), { completedAt: { not: null } }] };
     const [totalPatients, totalSessions, recentSessions] = await Promise.all([prisma.patient.count({ where: scope }), prisma.clinicalSession.count({ where: sessions }), prisma.clinicalSession.findMany({ where: sessions, select: { id: true, date: true, durationSeconds: true }, orderBy: { date: 'desc' }, take: 10 })]);
     res.json({ totalPatients, totalSessions, activePatients: 0, recentSessions });
 });
@@ -135,13 +138,22 @@ app.post('/api/telemetry', async (req, res) => {
     const giroX = finite(req.body.giroX ?? req.body.rotationX), giroY = finite(req.body.giroY ?? req.body.rotationY), giroZ = finite(req.body.giroZ ?? req.body.rotationZ);
     const receivedAt = new Date().toISOString(), timestamp = new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Guayaquil' });
     const payload = { deviceId: d.id, deviceType: 'oso', receivedAt, timestamp, flexIzq, apreton, switchIzq, switchDer, mpu, movimiento, accX: finite(req.body.accX), accY: finite(req.body.accY), accZ: finite(req.body.accZ, 1), giroX, giroY, giroZ, hugForce: apreton ? 100 : 0, rotationX: giroX, rotationY: giroY, rotationZ: giroZ, heartRate: -1, switch1: switchIzq, switch2: switchDer, shakeIntensity: movimiento };
-    await prisma.$transaction(async (tx) => { await tx.telemetryPacket.create({ data: { deviceId: d.id, patientId: d.leasePatientId, payload } }); await tx.neuroDevice.update({ where: { id: d.id }, data: { previousSqueeze: apreton, previousLeft: switchIzq, previousRight: switchDer, previousShake: mpu && movimiento >= 60 } }); });
+    const spikeEvents = [
+        ...(apreton && !d.previousSqueeze ? [{ id: `squeeze-${d.id}-${Date.now()}`, timestamp, type: 'Presion', value: 1, alertText: 'Apreton del estomago registrado.', severity: 'warning' }] : []),
+        ...(mpu && movimiento >= 60 && !d.previousShake ? [{ id: `shake-${d.id}-${Date.now()}`, timestamp, type: 'Cinematica', value: movimiento, alertText: 'Sacudida fuerte registrada.', severity: 'warning' }] : []),
+    ];
+    await prisma.$transaction(async (tx) => {
+        if (d.leaseSessionId) {
+            await tx.sensorReading.create({ data: { sessionId: d.leaseSessionId, timestamp, payload } });
+            if (spikeEvents.length) await tx.spikesLogItem.createMany({ data: spikeEvents.map(event => ({ ...event, sessionId: d.leaseSessionId! })) });
+        } else {
+            await tx.telemetryPacket.create({ data: { deviceId: d.id, patientId: d.leasePatientId, payload } });
+        }
+        await tx.neuroDevice.update({ where: { id: d.id }, data: { previousSqueeze: apreton, previousLeft: switchIzq, previousRight: switchDer, previousShake: mpu && movimiento >= 60 } });
+    });
     const room = patientRoom(d.leasePatientId!, d.id);
     io.to(room).emit('sensor-data', payload);
-    if (apreton && !d.previousSqueeze)
-        io.to(room).emit('spike-triggered', { id: `squeeze-${d.id}-${Date.now()}`, deviceType: 'oso', timestamp, type: 'Presion', value: 1, alertText: 'Apreton del estomago registrado.', severity: 'warning' });
-    if (mpu && movimiento >= 60 && !d.previousShake)
-        io.to(room).emit('spike-triggered', { id: `shake-${d.id}-${Date.now()}`, deviceType: 'oso', timestamp, type: 'Cinematica', value: movimiento, alertText: 'Sacudida fuerte registrada.', severity: 'warning' });
+    for (const event of spikeEvents) io.to(room).emit('spike-triggered', { ...event, deviceType: 'oso' });
     res.json({ status: 'ok', deviceConnected: true, deviceId: d.id, therapyActive: true, stored: true });
 });
 io.use(async (socket, next) => { try {

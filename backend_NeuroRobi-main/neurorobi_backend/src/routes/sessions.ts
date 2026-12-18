@@ -68,7 +68,7 @@ router.get('/', async (req: Request, res: Response) => {
     const patientId = req.query['patientId'] ? String(req.query['patientId']) : undefined;
 
     const sessions = await prisma.clinicalSession.findMany({
-      where: {AND:[sessionScope(actor(res)), patientId?{patientId}:{}]},
+      where: {AND:[sessionScope(actor(res)), {completedAt:{not:null}}, patientId?{patientId}:{}]},
       include: {
         specialist: { select: { name: true } },
         patient: { select: { name: true } },
@@ -85,6 +85,37 @@ router.get('/', async (req: Request, res: Response) => {
     console.error('[GET /sessions]', error);
     res.status(500).json({ error: 'Error al obtener sesiones' });
   }
+});
+
+// ──────────────────────────────────────────
+// GET /api/sessions/drafts  → Terapias propias interrumpidas (sin cerrar)
+// El borrador se crea al empezar la terapia y recibe las lecturas del oso;
+// si la pestaña se cierra antes de guardar el informe, se recupera desde aquí.
+// ──────────────────────────────────────────
+const draftWhere = (u: ReturnType<typeof actor>) => ({
+  specialistId: u.id, completedAt: null, archivedAt: null,
+  patient: { institutionId: u.institutionId, archivedAt: null },
+  // Una terapia que sigue en curso en un oso no es un borrador recuperable.
+  activeLeases: { none: { leaseExpiresAt: { gt: new Date() } } }
+});
+router.get('/drafts', async (_req: Request, res: Response) => {
+  const u = actor(res);
+  const drafts = await prisma.clinicalSession.findMany({
+    where: draftWhere(u),
+    select: { id: true, patientId: true, date: true, patient: { select: { name: true } }, _count: { select: { sensorHistory: true, spikesLog: true } } },
+    orderBy: { date: 'desc' }, take: 20
+  });
+  await auditClinical(u, 'sessions:drafts');
+  res.json(drafts.map(d => ({ id: d.id, patientId: d.patientId, patientName: d.patient.name, date: d.date, readings: d._count.sensorHistory, spikes: d._count.spikesLog })));
+});
+
+// POST /api/sessions/:id/discard → Descarta un borrador propio (se archiva, no se borra).
+router.post('/:id/discard', async (req: Request, res: Response) => {
+  const u = actor(res), id = String(req.params['id']);
+  const updated = await prisma.clinicalSession.updateMany({ where: { id, ...draftWhere(u) }, data: { archivedAt: new Date() } });
+  if (updated.count !== 1) return fail(404, 'Borrador no encontrado');
+  await audit(u, 'SESSION_DRAFT_DISCARD', id);
+  res.json({ id, message: 'Borrador descartado' });
 });
 
 // ──────────────────────────────────────────
@@ -169,6 +200,42 @@ router.post('/', async (req: Request, res: Response) => {
     if(!Number.isFinite(duration)||duration<0||duration>86400)return fail(400,'Duracion invalida');
     if(deviceType && deviceType.toLowerCase()!=='oso')return fail(400,'Solo se admite el oso');
     if(notes!==undefined && (typeof notes!=='string'||notes.length>50000))return fail(400,'Notas invalidas');
+    const sessionInclude = { specialist: { select: { name: true } }, patient: { select: { name: true } }, sensorHistory: true, spikesLog: true } as const;
+    const pct = (v: unknown) => Math.min(100, Math.max(0, Number(v) || 0));
+    const draftId = typeof req.body.draftId === 'string' ? req.body.draftId : null;
+    if (draftId) {
+      // Cierra el borrador creado al empezar la terapia. Las lecturas y eventos ya
+      // están en el servidor: los conteos y la fuerza se calculan aquí, no se
+      // aceptan del cliente. Solo se toman del cliente las observaciones
+      // registradas manualmente por el profesional.
+      const draft = await prisma.clinicalSession.findFirst({ where: { id: draftId, patientId, ...draftWhere(user) }, include: { sensorHistory: true, _count: { select: { spikesLog: true } } } });
+      if (!draft) return fail(404, 'La sesion no existe o ya fue guardada');
+      const readings: Record<string, unknown>[] = draft.sensorHistory.map(r => ({ ...(r.payload && typeof r.payload === 'object' ? r.payload as Record<string, unknown> : {}), timestamp: r.timestamp }));
+      const counts = analyze(readings as any);
+      const hug: number[] = readings.map(r => r['apreton'] ? 100 : 0);
+      const elapsed = Math.round((Date.now() - draft.date.getTime()) / 1000);
+      const closed = await prisma.clinicalSession.updateMany({
+        where: { id: draftId, completedAt: null, archivedAt: null },
+        data: {
+          completedAt: new Date(),
+          durationSeconds: Math.min(86400, Math.max(0, Math.round(duration) || elapsed)),
+          notes: notes ?? '',
+          specialistRole: user.accessLevel === 'TERAPEUTA' ? user.role : (specialistRole ?? draft.specialistRole),
+          pulses: counts.contacts ?? 0, squeezes: counts.squeezes ?? 0, shakes: counts.shakes ?? 0,
+          avgHugForce: hug.length ? Math.round(hug.reduce((a, b) => a + b, 0) / hug.length) : 0,
+          maxHugForce: hug.length ? Math.max(...hug) : 0,
+          spikesCount: draft._count.spikesLog,
+          bilateralSync: pct(metrics['bilateralSync']),
+          motorFatigueScore: pct(metrics['motorFatigueScore']),
+          stereotypicalCount: Math.min(100000, Math.max(0, Number(metrics['stereotypicalCount']) || 0)),
+          comfortIndex: 0, calmStatePercentage: 0
+        }
+      });
+      if (closed.count !== 1) return fail(409, 'La sesion ya fue guardada');
+      await audit(user, 'SESSION_SAVE', draftId);
+      res.status(201).json(mapSessionResponse(await prisma.clinicalSession.findUnique({ where: { id: draftId }, include: sessionInclude })));
+      return;
+    }
     const safeSensorHistory = Array.isArray(sensorHistory) ? sensorHistory : [];
     const safeSpikesLog = Array.isArray(spikesLog) ? spikesLog : [];
 
@@ -181,6 +248,7 @@ router.post('/', async (req: Request, res: Response) => {
         deviceId,
         pulses:counts.contacts??0, squeezes:counts.squeezes??0, shakes:counts.shakes??0,
         durationSeconds: duration,
+        completedAt: new Date(),
         specialistRole: user.accessLevel==='TERAPEUTA'?user.role:(specialistRole ?? 'PSICOLOGIA_CLINICA'),
         notes: notes ?? '',
         deviceType: normalizeDeviceTypeForPrisma(deviceType),
@@ -280,9 +348,8 @@ router.delete('/:id', async (req: Request, res: Response) => {
       res.status(404).json({ error: 'Sesión no encontrada' });
       return;
     }
-    await prisma.spikesLogItem.deleteMany({ where: { sessionId: id } });
-    await prisma.sensorReading.deleteMany({ where: { sessionId: id } });
-    await prisma.clinicalSession.delete({ where: { id } });
+    await prisma.clinicalSession.update({ where: { id }, data: { archivedAt: new Date() } });
+    await audit(actor(res), 'SESSION_ARCHIVE', id);
 
     res.json({ message: 'Sesión eliminada correctamente', id });
   } catch (error) {

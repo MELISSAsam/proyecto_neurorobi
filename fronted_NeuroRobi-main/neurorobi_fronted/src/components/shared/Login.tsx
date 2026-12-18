@@ -16,13 +16,34 @@ export const Login: React.FC<LoginProps> = ({ onSuccess }) => {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [shouldShake, setShouldShake] = useState(false);
+  const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>(() => new URLSearchParams(window.location.search).has('reset') ? 'reset' : 'login');
+  const [resetToken] = useState(() => new URLSearchParams(window.location.search).get('reset') || '');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setSuccessMessage('');
     setIsLoading(true);
 
     try {
+      if (mode === 'forgot') {
+        const { data } = await axios.post(`${import.meta.env.VITE_API_URL}/api/auth/forgot-password`, { email });
+        setSuccessMessage(data.message || 'Si el correo corresponde a una cuenta activa, enviaremos un enlace de recuperacion.');
+        setIsLoading(false);
+        return;
+      }
+      if (mode === 'reset') {
+        if (newPassword !== confirmPassword) throw new Error('Las contrasenas no coinciden.');
+        const { data } = await axios.post(`${import.meta.env.VITE_API_URL}/api/auth/reset-password`, { token: resetToken, password: newPassword });
+        setSuccessMessage(data.message || 'Contrasena actualizada. Ya puedes iniciar sesion.');
+        setPassword(''); setNewPassword(''); setConfirmPassword(''); setMode('login');
+        window.history.replaceState({}, '', window.location.pathname);
+        setIsLoading(false);
+        return;
+      }
       const success = await login(email, password);
       setIsLoading(false);
       
@@ -35,7 +56,9 @@ export const Login: React.FC<LoginProps> = ({ onSuccess }) => {
       }
     } catch (error) {
       setIsLoading(false);
-      const serverMessage = axios.isAxiosError(error) && typeof error.response?.data?.error === 'string'
+      const serverMessage = error instanceof Error && !axios.isAxiosError(error)
+        ? error.message
+        : axios.isAxiosError(error) && typeof error.response?.data?.error === 'string'
         ? error.response.data.error
         : null;
       setError(serverMessage || 'No se pudo conectar con el servidor. Revisa la conexión e inténtalo de nuevo.');
@@ -89,10 +112,11 @@ export const Login: React.FC<LoginProps> = ({ onSuccess }) => {
             </div>
           )}
 
+              {successMessage && <p role="status" className="mb-5 rounded-xl border border-emerald-400/20 bg-emerald-500/10 p-3 text-xs font-semibold text-emerald-200">{successMessage}</p>}
               <form onSubmit={handleSubmit} className="space-y-4 mt-4 animate-in fade-in slide-in-from-top-2 duration-300">
 
                 {/* Email input field */}
-                <div className="space-y-1.5">
+                {mode !== 'reset' && <div className="space-y-1.5">
                   <label htmlFor="email" className="block text-xs font-bold text-slate-300 uppercase tracking-wider">
                     Correo electrónico
                   </label>
@@ -113,10 +137,10 @@ export const Login: React.FC<LoginProps> = ({ onSuccess }) => {
                       className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-950/65 border border-white/5 text-white placeholder-slate-500 text-sm focus:border-teal-500/50 focus:ring-2 focus:ring-teal-500/20 focus:outline-none transition-all duration-300 shadow-inner"
                     />
                   </div>
-                </div>
+                </div>}
 
                 {/* Password input field */}
-                <div className="space-y-1.5">
+                {mode === 'login' && <div className="space-y-1.5">
                   <label htmlFor="password" className="block text-xs font-bold text-slate-300 uppercase tracking-wider">
                     Contraseña
                   </label>
@@ -143,7 +167,11 @@ export const Login: React.FC<LoginProps> = ({ onSuccess }) => {
                       {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                     </button>
                   </div>
-                </div>
+                </div>}
+                {mode === 'reset' && <>
+                  <label className="block text-xs font-bold text-slate-300">Nueva contrasena<input required minLength={12} maxLength={128} type="password" autoComplete="new-password" value={newPassword} onChange={e => setNewPassword(e.target.value)} className="mt-2 w-full rounded-xl border border-white/10 bg-slate-950/65 p-3 text-sm text-white" /></label>
+                  <label className="block text-xs font-bold text-slate-300">Confirma la contrasena<input required minLength={12} maxLength={128} type="password" autoComplete="new-password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} className="mt-2 w-full rounded-xl border border-white/10 bg-slate-950/65 p-3 text-sm text-white" /></label>
+                </>}
 
                 {/* Login button */}
                 <button
@@ -155,11 +183,13 @@ export const Login: React.FC<LoginProps> = ({ onSuccess }) => {
                     <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                   ) : (
                     <>
-                      <span>Ingresar al Sistema</span>
+                      <span>{mode === 'login' ? 'Ingresar al Sistema' : mode === 'forgot' ? 'Enviar enlace de recuperacion' : 'Guardar contrasena nueva'}</span>
                       <ArrowRight size={16} />
                     </>
                   )}
                 </button>
+                {mode === 'login' && <button type="button" onClick={() => { setError(null); setSuccessMessage(''); setMode('forgot'); }} className="w-full py-2 text-xs font-semibold text-teal-300 hover:text-teal-200">¿Olvidaste tu contrasena?</button>}
+                {mode !== 'login' && <button type="button" onClick={() => { setError(null); setSuccessMessage(''); setMode('login'); window.history.replaceState({}, '', window.location.pathname); }} className="w-full py-2 text-xs font-semibold text-slate-300 hover:text-white">Volver a iniciar sesion</button>}
               </form>
         </div>
       </div>

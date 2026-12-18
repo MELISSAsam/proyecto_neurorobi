@@ -1,5 +1,5 @@
 // Crea una base PostgreSQL temporal para las pruebas y la elimina al terminar.
-// Neon expone dos hosts: el pooled (con "-pooler") para la app y el directo para migraciones y administración.
+// Usa el servidor de DATABASE_URL (PostgreSQL local o de Railway); el usuario debe poder crear bases.
 require('dotenv').config();
 const crypto = require('node:crypto');
 const { Client } = require('pg');
@@ -10,14 +10,8 @@ function withDatabase(url, name) {
   return u.toString();
 }
 
-function directOf(url) {
-  const u = new URL(url);
-  u.hostname = u.hostname.replace(/-pooler(?=\.)/, '');
-  return u.toString();
-}
-
-async function adminQuery(directBase, sql) {
-  const client = new Client({ connectionString: directBase });
+async function adminQuery(baseUrl, sql) {
+  const client = new Client({ connectionString: withDatabase(baseUrl, 'postgres') });
   await client.connect();
   try { return await client.query(sql); } finally { await client.end(); }
 }
@@ -25,19 +19,18 @@ async function adminQuery(directBase, sql) {
 async function createTestDatabase(baseUrl = process.env.DATABASE_URL) {
   if (!/^postgres(ql)?:\/\//i.test(baseUrl || '')) throw new Error('DATABASE_URL debe ser una URL PostgreSQL para las pruebas.');
   const name = `neurorobi_test_${crypto.randomBytes(6).toString('hex')}`;
-  const directBase = directOf(baseUrl);
-  await adminQuery(directBase, `CREATE DATABASE "${name}"`);
+  await adminQuery(baseUrl, `CREATE DATABASE "${name}"`);
+  const url = withDatabase(baseUrl, name);
   return {
     name,
-    url: withDatabase(baseUrl, name),
-    directUrl: withDatabase(directBase, name),
+    url,
     async query(sql, params = []) {
-      const client = new Client({ connectionString: withDatabase(directBase, name) });
+      const client = new Client({ connectionString: url });
       await client.connect();
       try { return (await client.query(sql, params)).rows; } finally { await client.end(); }
     },
     async drop() {
-      await adminQuery(directBase, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      await adminQuery(baseUrl, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
     },
   };
 }
