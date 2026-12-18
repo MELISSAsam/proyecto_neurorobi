@@ -1,6 +1,20 @@
 #pragma once
+// Copia este archivo como telemetry.local.h (no se sube a Git) y completa los valores.
+// Todo lo de aqui se puede cambiar despues desde el portal Wi-Fi del oso, sin recompilar:
+// manten pulsados los dos brazos al encender durante 3 s.
 
-#define NEUROROBI_SERVER_IP "192.168.1.100"
-#define NEUROROBI_DEVICE_KEY "copia-TELEMETRY_API_KEY-del-backend"
+// Backend en Railway: dominio HTTPS publico del servicio + /api/telemetry.
+#define NEUROROBI_SERVER_URL "https://TU-BACKEND.up.railway.app/api/telemetry"
+// Para probar con el backend local en la PC usa en su lugar:
+// #define NEUROROBI_SERVER_URL "http://192.168.1.100:3001/api/telemetry"
+
+// Identificador y clave del oso registrados en Administracion > Dispositivos NeuroRobi.
+#define NEUROROBI_DEVICE_ID "oso-principal"
+#define NEUROROBI_DEVICE_KEY "pega-aqui-la-clave-del-oso"
+
+// Red Wi-Fi inicial (2.4 GHz). Opcional: si no conecta, el oso abre el portal Wi-Fi.
 #define NEUROROBI_WIFI_SSID "nombre-de-la-red"
 #define NEUROROBI_WIFI_PASSWORD "clave-de-la-red"
+
+// Clave de la red del portal "NeuroRobi-XXXX" (minimo 8 caracteres). Se muestra en la OLED.
+#define NEUROROBI_PORTAL_PASSWORD "NeuroRobi2026"

@@ -8,7 +8,7 @@ import { Server } from 'socket.io';
 import { prisma } from '../../shared/db';
 import { authenticate, actor, resolveToken, allowedPatient, patientScope, sessionScope, audit, fail, errorHandler } from '../../shared/security';
 import { registerService } from '../../shared/service-utils';
-import type { NeuroDevice } from '@prisma/client';
+import type { NeuroDevice, Prisma } from '@prisma/client';
 const app = express();
 app.use(cors(corsOptions));
 app.use(express.json({ limit: '256kb' }));
@@ -17,6 +17,9 @@ const LEASE_MS = Math.max(1000, Number(process.env.THERAPY_LEASE_MS) || 12000);
 const deviceRoom = (id: string) => `device:${id}`, patientRoom = (id: string, deviceId: string) => `patient:${id}:device:${deviceId}`;
 const leaseValidationCache = new Map<string, { valid: boolean; expiresAt: number }>();
 const lastSeenWrites = new Map<string, number>();
+// Lecturas por petición del firmware (lotes) y ancla del reloj de cada oso por sesión.
+const MAX_BATCH = 50;
+const deviceClocks = new Map<string, { anchor: number; lastMs: number }>();
 const clearLease = { leasePatientId: null, leaseOwnerId: null, leaseVersion: null, leaseControllerId: null, leaseExpiresAt: null, leaseSessionId: null, previousSqueeze: false, previousLeft: false, previousRight: false, previousShake: false };
 const status = (d: NeuroDevice) => ({ deviceId: d.id, deviceType: 'oso', name: d.name, connected: d.active && !!d.lastSeenAt && Date.now() - d.lastSeenAt.getTime() < 6000, therapyActive: !!d.leaseExpiresAt && d.leaseExpiresAt.getTime() > Date.now() });
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
@@ -118,43 +121,74 @@ app.post('/api/telemetry', async (req, res) => {
         await prisma.neuroDevice.update({ where: { id: d.id }, data: clearLease });
         io.to(deviceRoom(d.id)).emit('therapy-status', { deviceId: d.id, active: false });
     }
+    // El oso sincroniza su umbral de apretón con el valor configurado en la plataforma.
+    const reply = { status: 'ok', deviceId: d.id, deviceConnected: true, squeezeThreshold: d.squeezeThreshold };
     if (req.body.heartbeat === true || !active) {
-        res.json({ status: 'ok', deviceId: d.id, deviceConnected: true, therapyActive: active, stored: false });
+        res.json({ ...reply, therapyActive: active, stored: false });
         return;
     }
-    const raw=req.body;
-    const validNumber=(value:unknown)=>typeof value==='number' && Number.isFinite(value);
-    if((typeof raw.apreton!=='boolean' && !(validNumber(raw.flexIzq)&&raw.flexIzq>=0&&raw.flexIzq<=4095)) ||
-       (typeof raw.switchIzq!=='boolean'&&typeof raw.switch1!=='boolean') ||
-       (typeof raw.switchDer!=='boolean'&&typeof raw.switch2!=='boolean') ||
-       typeof raw.mpu!=='boolean' ||
-       (raw.mpu && (!validNumber(raw.movimiento??raw.shakeIntensity)||(raw.movimiento??raw.shakeIntensity)<0||(raw.movimiento??raw.shakeIntensity)>100)))
-        fail(400,'Lectura incompleta o fuera de rango');
-    const finite = (value: unknown, fallback = 0) => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-    const flexIzq = finite(req.body.flexIzq), apreton = typeof req.body.apreton === 'boolean' ? req.body.apreton : flexIzq > 600;
-    const switchIzq = typeof req.body.switchIzq === 'boolean' ? req.body.switchIzq : req.body.switch1 === true;
-    const switchDer = typeof req.body.switchDer === 'boolean' ? req.body.switchDer : req.body.switch2 === true;
-    const mpu = req.body.mpu !== false, movimiento = Math.max(0, Math.min(100, finite(req.body.movimiento ?? req.body.shakeIntensity)));
-    const giroX = finite(req.body.giroX ?? req.body.rotationX), giroY = finite(req.body.giroY ?? req.body.rotationY), giroZ = finite(req.body.giroZ ?? req.body.rotationZ);
-    const receivedAt = new Date().toISOString(), timestamp = new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Guayaquil' });
-    const payload = { deviceId: d.id, deviceType: 'oso', receivedAt, timestamp, flexIzq, apreton, switchIzq, switchDer, mpu, movimiento, accX: finite(req.body.accX), accY: finite(req.body.accY), accZ: finite(req.body.accZ, 1), giroX, giroY, giroZ, hugForce: apreton ? 100 : 0, rotationX: giroX, rotationY: giroY, rotationZ: giroZ, heartRate: -1, switch1: switchIzq, switch2: switchDer, shakeIntensity: movimiento };
-    const spikeEvents = [
-        ...(apreton && !d.previousSqueeze ? [{ id: `squeeze-${d.id}-${Date.now()}`, timestamp, type: 'Presion', value: 1, alertText: 'Apreton del estomago registrado.', severity: 'warning' }] : []),
-        ...(mpu && movimiento >= 60 && !d.previousShake ? [{ id: `shake-${d.id}-${Date.now()}`, timestamp, type: 'Cinematica', value: movimiento, alertText: 'Sacudida fuerte registrada.', severity: 'warning' }] : []),
-    ];
+    // Firmware actual: { readings: [...] } (lote). Firmware anterior: una lectura por petición.
+    const batch: Record<string, any>[] = Array.isArray(req.body.readings) ? req.body.readings : [req.body];
+    if (!batch.length || batch.length > MAX_BATCH || batch.some(r => !r || typeof r !== 'object' || Array.isArray(r)))
+        fail(400, `Envia entre 1 y ${MAX_BATCH} lecturas`);
+    const validNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+    for (const raw of batch) {
+        const motion = raw.movimiento ?? raw.shakeIntensity;
+        if ((typeof raw.apreton !== 'boolean' && !(validNumber(raw.flexIzq) && raw.flexIzq >= 0 && raw.flexIzq <= 4095)) ||
+            (typeof raw.switchIzq !== 'boolean' && typeof raw.switch1 !== 'boolean') ||
+            (typeof raw.switchDer !== 'boolean' && typeof raw.switch2 !== 'boolean') ||
+            typeof raw.mpu !== 'boolean' ||
+            (raw.mpu && (!validNumber(motion) || motion < 0 || motion > 100)) ||
+            (raw.ms !== undefined && (!validNumber(raw.ms) || raw.ms < 0)))
+            fail(400, 'Lectura incompleta o fuera de rango');
+    }
+    const finite = (value: unknown, fallback = 0) => validNumber(value) ? value : fallback;
+    // Hora de cada lectura: el reloj del oso (ms desde su arranque) se ancla a la hora
+    // del servidor una vez por sesión, así los tiempos no dependen de la latencia de red.
+    const now = Date.now(), clockKey = d.leaseSessionId || d.id;
+    const lastMs = batch.reduce((max, r) => validNumber(r.ms) ? Math.max(max, r.ms) : max, -1);
+    let clock = deviceClocks.get(clockKey);
+    if (lastMs >= 0 && (!clock || lastMs < clock.lastMs || clock.anchor + lastMs > now + 2000 || clock.anchor + lastMs < now - 30000))
+        clock = { anchor: now - lastMs, lastMs };
+    if (clock && lastMs >= 0) {
+        clock.lastMs = lastMs;
+        deviceClocks.delete(clockKey); deviceClocks.set(clockKey, clock);
+        if (deviceClocks.size > 200) deviceClocks.delete(deviceClocks.keys().next().value!);
+    }
+    let previousSqueeze = d.previousSqueeze, previousShake = d.previousShake, previousLeft = d.previousLeft, previousRight = d.previousRight;
+    const readings: (Prisma.InputJsonObject & { timestamp: string })[] = [];
+    const spikeEvents: { id: string; timestamp: string; type: string; value: number; alertText: string; severity: string }[] = [];
+    for (const [index, raw] of batch.entries()) {
+        const at = clock && validNumber(raw.ms) ? new Date(Math.min(now, clock.anchor + raw.ms)) : new Date(now);
+        const receivedAt = at.toISOString(), timestamp = at.toLocaleTimeString('en-GB', { timeZone: 'America/Guayaquil' });
+        const flexIzq = finite(raw.flexIzq);
+        // Con lectura analógica, el servidor aplica el umbral configurado para este oso.
+        const apreton = validNumber(raw.flexIzq) ? flexIzq > d.squeezeThreshold : raw.apreton === true;
+        const switchIzq = typeof raw.switchIzq === 'boolean' ? raw.switchIzq : raw.switch1 === true;
+        const switchDer = typeof raw.switchDer === 'boolean' ? raw.switchDer : raw.switch2 === true;
+        const mpu = raw.mpu !== false, movimiento = Math.max(0, Math.min(100, finite(raw.movimiento ?? raw.shakeIntensity)));
+        const giroX = finite(raw.giroX ?? raw.rotationX), giroY = finite(raw.giroY ?? raw.rotationY), giroZ = finite(raw.giroZ ?? raw.rotationZ);
+        const shaking = mpu && movimiento >= 60;
+        const payload = { deviceId: d.id, deviceType: 'oso', receivedAt, timestamp, ...(validNumber(raw.seq) ? { seq: raw.seq } : {}), ...(validNumber(raw.ms) ? { deviceMs: raw.ms } : {}), flexIzq, apreton, switchIzq, switchDer, mpu, movimiento, accX: finite(raw.accX), accY: finite(raw.accY), accZ: finite(raw.accZ, 1), giroX, giroY, giroZ, hugForce: apreton ? 100 : 0, rotationX: giroX, rotationY: giroY, rotationZ: giroZ, switch1: switchIzq, switch2: switchDer, shakeIntensity: movimiento };
+        readings.push(payload);
+        const eventId = (kind: string) => `${kind}-${d.id}-${at.getTime()}-${index}`;
+        if (apreton && !previousSqueeze) spikeEvents.push({ id: eventId('squeeze'), timestamp, type: 'Presion', value: 1, alertText: 'Apreton del estomago registrado.', severity: 'warning' });
+        if (shaking && !previousShake) spikeEvents.push({ id: eventId('shake'), timestamp, type: 'Cinematica', value: movimiento, alertText: 'Sacudida fuerte registrada.', severity: 'warning' });
+        previousSqueeze = apreton; previousShake = shaking; previousLeft = switchIzq; previousRight = switchDer;
+    }
     await prisma.$transaction(async (tx) => {
         if (d.leaseSessionId) {
-            await tx.sensorReading.create({ data: { sessionId: d.leaseSessionId, timestamp, payload } });
-            if (spikeEvents.length) await tx.spikesLogItem.createMany({ data: spikeEvents.map(event => ({ ...event, sessionId: d.leaseSessionId! })) });
+            await tx.sensorReading.createMany({ data: readings.map(payload => ({ sessionId: d.leaseSessionId!, timestamp: payload.timestamp, payload })) });
+            if (spikeEvents.length) await tx.spikesLogItem.createMany({ data: spikeEvents.map(event => ({ ...event, sessionId: d.leaseSessionId! })), skipDuplicates: true });
         } else {
-            await tx.telemetryPacket.create({ data: { deviceId: d.id, patientId: d.leasePatientId, payload } });
+            await tx.telemetryPacket.createMany({ data: readings.map(payload => ({ deviceId: d.id, patientId: d.leasePatientId, payload })) });
         }
-        await tx.neuroDevice.update({ where: { id: d.id }, data: { previousSqueeze: apreton, previousLeft: switchIzq, previousRight: switchDer, previousShake: mpu && movimiento >= 60 } });
+        await tx.neuroDevice.update({ where: { id: d.id }, data: { previousSqueeze, previousLeft, previousRight, previousShake } });
     });
     const room = patientRoom(d.leasePatientId!, d.id);
-    io.to(room).emit('sensor-data', payload);
+    for (const payload of readings) io.to(room).emit('sensor-data', payload);
     for (const event of spikeEvents) io.to(room).emit('spike-triggered', { ...event, deviceType: 'oso' });
-    res.json({ status: 'ok', deviceConnected: true, deviceId: d.id, therapyActive: true, stored: true });
+    res.json({ ...reply, therapyActive: true, stored: true, received: readings.length });
 });
 io.use(async (socket, next) => { try {
     const u = await resolveToken(socket.handshake.auth.token || '');

@@ -9,8 +9,12 @@ constexpr int DERECHO = 19;
 Adafruit_SSD1306 pantalla(128, 64, &Wire, -1);
 bool oled = false;
 uint8_t mpu = 0;
-unsigned long ultimoComando = 0;
+unsigned long ultimoComando = 0, ultimaLectura = 0;
 bool conectado = false;
+// Con 'M' el oso transmite solo cada 100 ms (con numero de secuencia y su reloj);
+// asi el puente de la PC puede enviar las lecturas en lotes sin perder muestras.
+bool midiendo = false;
+uint32_t secuencia = 0;
 
 bool presente(uint8_t direccion) {
   Wire.beginTransmission(direccion);
@@ -49,9 +53,9 @@ void enviarLectura() {
       mpuOK = true;
     }
   }
-  Serial.printf("{\"deviceType\":\"oso\",\"flexIzq\":%d,\"apreton\":%s,"
+  Serial.printf("{\"seq\":%lu,\"ms\":%lu,\"flexIzq\":%d,\"apreton\":%s,"
                 "\"switchIzq\":%s,\"switchDer\":%s,\"mpu\":%s,\"movimiento\":%.1f}\n",
-                flex, flex > 600 ? "true" : "false",
+                (unsigned long)++secuencia, (unsigned long)millis(), flex, flex > 600 ? "true" : "false",
                 digitalRead(IZQUIERDO) == LOW ? "true" : "false",
                 digitalRead(DERECHO) == LOW ? "true" : "false",
                 mpuOK ? "true" : "false", movimiento);
@@ -88,12 +92,17 @@ void loop() {
         conectado = true;
         mostrar("CONECTADO A LA PC");
       }
-      if (comando == 'M') enviarLectura();
-      else Serial.println("{\"deviceType\":\"oso\",\"heartbeat\":true}");
+      if (comando == 'M') midiendo = true;
+      else { midiendo = false; Serial.println("{\"deviceType\":\"oso\",\"heartbeat\":true}"); }
     }
+  }
+  if (midiendo && millis() - ultimaLectura >= 100) {
+    ultimaLectura = millis();
+    enviarLectura();
   }
   if (conectado && millis() - ultimoComando > 4000) {
     conectado = false;
+    midiendo = false;
     mostrar("ESPERANDO LA PC");
   }
   delay(5);

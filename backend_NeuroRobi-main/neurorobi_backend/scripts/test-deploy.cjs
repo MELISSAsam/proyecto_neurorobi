@@ -106,17 +106,27 @@ async function main() {
   assert.equal(stored.payload.hugForce, 100);
   assert.equal(stored.payload.flexDer, undefined);
   assert.equal(stored.payload.nivelDer, undefined);
+  // Lote del firmware nuevo: la hora sale del reloj del oso y el apretón usa el umbral de ese oso.
+  await testDb.query('UPDATE "NeuroDevice" SET "squeezeThreshold" = 800');
+  const batchReply = await request('/api/telemetry', { method: 'POST', headers: deviceHeaders, body: JSON.stringify({ deviceType: 'oso', readings: [0, 1, 2].map(i => ({ seq: i + 1, ms: 5000 + i * 100, flexIzq: i === 1 ? 900 : 750, apreton: true, switchIzq: false, switchDer: false, mpu: true, movimiento: 0 })) }) });
+  assert.equal(batchReply.received, 3);
+  assert.equal(batchReply.squeezeThreshold, 800);
+  const batchRows = await testDb.query(`SELECT payload FROM "SensorReading" WHERE "sessionId" = $1 AND payload ? 'seq' ORDER BY (payload->>'seq')::int`, [started.sessionId]);
+  assert.deepEqual(batchRows.map(r => r.payload.apreton), [false, true, false]);
+  assert.equal(Date.parse(batchRows[2].payload.receivedAt) - Date.parse(batchRows[0].payload.receivedAt), 200);
+  await request('/api/telemetry', { method: 'POST', headers: deviceHeaders, body: JSON.stringify({ readings: [] }) }, 400);
+  await testDb.query('UPDATE "NeuroDevice" SET "squeezeThreshold" = 600');
   await request('/api/telemetry/control', { method: 'POST', headers, body: JSON.stringify({ action: 'stop', controllerId }) });
   const stopped = await request('/api/telemetry', { method: 'POST', headers: deviceHeaders, body: JSON.stringify({ heartbeat: true }) });
   assert.equal(stopped.therapyActive, false);
   // Terapia interrumpida: el borrador se recupera y se cierra sin duplicar lecturas.
   const drafts = await request('/api/sessions/drafts', { headers });
-  assert.ok(drafts.some(d => d.id === started.sessionId && d.readings === 1));
+  assert.ok(drafts.some(d => d.id === started.sessionId && d.readings === 4));
   assert.ok(!(await request('/api/sessions', { headers })).some(s => s.id === started.sessionId));
   const closeBody = JSON.stringify({ draftId: started.sessionId, patientId: patient.id, durationSeconds: 5, notes: 'Borrador cerrado', metrics: { bilateralSync: 250 } });
   const closed = await request('/api/sessions', { method: 'POST', headers, body: closeBody }, 201);
   assert.equal(closed.id, started.sessionId);
-  assert.equal(closed.sensorHistory.length, 1);
+  assert.equal(closed.sensorHistory.length, 4);
   assert.equal(closed.metrics.maxHugForce, 100);
   assert.equal(closed.metrics.bilateralSync, 100);
   await request('/api/sessions', { method: 'POST', headers, body: closeBody }, 404);

@@ -217,6 +217,8 @@ model NeuroDevice {
   institution Institution @relation(fields: [institutionId], references: [id])
   keyHash String @unique
   active Boolean @default(true)
+  // Umbral ADC (0-4095) del sensor de apretón; se envía al firmware en cada respuesta.
+  squeezeThreshold Int @default(600)
   lastSeenAt DateTime?
   createdAt DateTime @default(now())
   leasePatientId String?
