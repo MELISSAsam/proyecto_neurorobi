@@ -31,7 +31,6 @@ async function request(route, options = {}, status = 200) {
 async function main() {
   testDb = await createTestDatabase();
   env.DATABASE_URL = testDb.url;
-  env.DATABASE_URL_UNPOOLED = testDb.directUrl;
   for (const script of ['migrate.cjs', 'bootstrap-admin.cjs', 'bootstrap-admin.cjs']) {
     const result = spawnSync(process.execPath, [path.join('scripts', script)], { cwd: root, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -98,21 +97,47 @@ async function main() {
   await request('/api/telemetry/control', { method: 'POST', headers, body: JSON.stringify({ action: 'start', patientId: patient.id, controllerId: 'another-controller' }) }, 409);
   await request('/api/telemetry/control', { method: 'POST', headers, body: JSON.stringify({ action: 'stop', controllerId: 'another-controller' }) }, 409);
   await request('/api/telemetry', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-device-key': env.TELEMETRY_API_KEY }, body: JSON.stringify({ deviceType: 'oso', flexIzq: 750, apreton: true, switchIzq: true, switchDer: false, mpu: true, giroX: 3, giroY: 0, giroZ: 0, movimiento: 1 }) });
-  const [stored] = await testDb.query('SELECT payload FROM "TelemetryPacket" ORDER BY id DESC LIMIT 1');
+  // Durante la terapia las lecturas se guardan en el borrador de la sesion, no como paquetes sueltos.
+  assert.ok(started.sessionId);
+  const [stored] = await testDb.query('SELECT payload FROM "SensorReading" WHERE "sessionId" = $1', [started.sessionId]);
   assert.equal(stored.payload.flexIzq, 750);
   assert.equal(stored.payload.mpu, true);
   assert.ok(Number.isFinite(Date.parse(stored.payload.receivedAt)));
   assert.equal(stored.payload.hugForce, 100);
   assert.equal(stored.payload.flexDer, undefined);
   assert.equal(stored.payload.nivelDer, undefined);
+  // Lote del firmware nuevo: la hora sale del reloj del oso y el apretón usa el umbral de ese oso.
+  await testDb.query('UPDATE "NeuroDevice" SET "squeezeThreshold" = 800');
+  const batchReply = await request('/api/telemetry', { method: 'POST', headers: deviceHeaders, body: JSON.stringify({ deviceType: 'oso', readings: [0, 1, 2].map(i => ({ seq: i + 1, ms: 5000 + i * 100, flexIzq: i === 1 ? 900 : 750, apreton: true, switchIzq: false, switchDer: false, mpu: true, movimiento: 0 })) }) });
+  assert.equal(batchReply.received, 3);
+  assert.equal(batchReply.squeezeThreshold, 800);
+  const batchRows = await testDb.query(`SELECT payload FROM "SensorReading" WHERE "sessionId" = $1 AND payload ? 'seq' ORDER BY (payload->>'seq')::int`, [started.sessionId]);
+  assert.deepEqual(batchRows.map(r => r.payload.apreton), [false, true, false]);
+  assert.equal(Date.parse(batchRows[2].payload.receivedAt) - Date.parse(batchRows[0].payload.receivedAt), 200);
+  await request('/api/telemetry', { method: 'POST', headers: deviceHeaders, body: JSON.stringify({ readings: [] }) }, 400);
+  await testDb.query('UPDATE "NeuroDevice" SET "squeezeThreshold" = 600');
   await request('/api/telemetry/control', { method: 'POST', headers, body: JSON.stringify({ action: 'stop', controllerId }) });
   const stopped = await request('/api/telemetry', { method: 'POST', headers: deviceHeaders, body: JSON.stringify({ heartbeat: true }) });
   assert.equal(stopped.therapyActive, false);
-  await request('/api/telemetry/control', { method: 'POST', headers, body: JSON.stringify({ action: 'start', patientId: patient.id, controllerId }) });
+  // Terapia interrumpida: el borrador se recupera y se cierra sin duplicar lecturas.
+  const drafts = await request('/api/sessions/drafts', { headers });
+  assert.ok(drafts.some(d => d.id === started.sessionId && d.readings === 4));
+  assert.ok(!(await request('/api/sessions', { headers })).some(s => s.id === started.sessionId));
+  const closeBody = JSON.stringify({ draftId: started.sessionId, patientId: patient.id, durationSeconds: 5, notes: 'Borrador cerrado', metrics: { bilateralSync: 250 } });
+  const closed = await request('/api/sessions', { method: 'POST', headers, body: closeBody }, 201);
+  assert.equal(closed.id, started.sessionId);
+  assert.equal(closed.sensorHistory.length, 4);
+  assert.equal(closed.metrics.maxHugForce, 100);
+  assert.equal(closed.metrics.bilateralSync, 100);
+  await request('/api/sessions', { method: 'POST', headers, body: closeBody }, 404);
+  assert.ok((await request('/api/sessions', { headers })).some(s => s.id === started.sessionId));
+  const second = await request('/api/telemetry/control', { method: 'POST', headers, body: JSON.stringify({ action: 'start', patientId: patient.id, controllerId }) });
   await new Promise(resolve => setTimeout(resolve, 5500));
   const expired = await request('/api/telemetry', { method: 'POST', headers: deviceHeaders, body: JSON.stringify({ heartbeat: true }) });
   assert.equal(expired.therapyActive, false);
-  assert.equal(await packetCount(), countBefore + 1);
+  assert.equal(await packetCount(), countBefore);
+  await request(`/api/sessions/${second.sessionId}/discard`, { method: 'POST', headers });
+  assert.ok(!(await request('/api/sessions/drafts', { headers })).some(d => d.id === second.sessionId));
   const { io } = require(path.resolve(root, '../../fronted_NeuroRobi-main/neurorobi_fronted/node_modules/socket.io-client'));
   for (const transport of ['websocket', 'polling']) {
     await new Promise((resolve, reject) => {

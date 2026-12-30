@@ -38,11 +38,13 @@ model Patient {
   assignments PatientAssignment[]
   accessRequests AccessRequest[]
   registeredAt       DateTime          @default(now())
+  archivedAt         DateTime?
   sessions           ClinicalSession[]
   telemetryPackets   TelemetryPacket[]
   leasedDevices      NeuroDevice[]
   @@index([institutionId])
   @@index([diagnosisId])
+  @@index([institutionId, archivedAt, registeredAt])
 }
 
 // Catálogo de diagnósticos (antes texto libre repetido en cada paciente).
@@ -60,7 +62,9 @@ model ClinicalSession {
   id                  String          @id @default(uuid())
   patientId           String
   date                DateTime        @default(now())
-  durationSeconds     Int
+  durationSeconds     Int             @default(0)
+  completedAt         DateTime?
+  archivedAt          DateTime?
   // Especialidad con la que se realizó ESTA terapia (un administrador puede
   // elegirla). No depende del terapeuta actual: es un dato de la sesión.
   specialistRole      String
@@ -91,9 +95,12 @@ model ClinicalSession {
   specialist          Specialist      @relation(fields: [specialistId], references: [id])
   sensorHistory       SensorReading[]
   spikesLog           SpikesLogItem[]
+  activeLeases        NeuroDevice[]    @relation("ActiveSessionLease")
   @@index([patientId, date])
   @@index([specialistId])
   @@index([deviceId])
+  @@index([specialistId, completedAt])
+  @@index([patientId, archivedAt])
 }
 
 model SensorReading {
@@ -149,8 +156,21 @@ model Specialist {
   accessRequests AccessRequest[] @relation("AccessRequester")
   reviewedAccessRequests AccessRequest[] @relation("AccessReviewer")
   leasedDevices NeuroDevice[]
+  passwordResetTokens PasswordResetToken[]
   createdAt       DateTime          @default(now())
   @@index([institutionId, accessLevel, active])
+}
+
+model PasswordResetToken {
+  id           String     @id @default(uuid())
+  tokenHash    String     @unique
+  specialistId String
+  specialist   Specialist @relation(fields: [specialistId], references: [id], onDelete: Cascade)
+  expiresAt    DateTime
+  usedAt       DateTime?
+  createdAt    DateTime   @default(now())
+  @@index([specialistId, createdAt])
+  @@index([expiresAt])
 }
 
 enum AccessRequestStatus {
@@ -197,6 +217,8 @@ model NeuroDevice {
   institution Institution @relation(fields: [institutionId], references: [id])
   keyHash String @unique
   active Boolean @default(true)
+  // Umbral ADC (0-4095) del sensor de apretón; se envía al firmware en cada respuesta.
+  squeezeThreshold Int @default(600)
   lastSeenAt DateTime?
   createdAt DateTime @default(now())
   leasePatientId String?
@@ -206,6 +228,8 @@ model NeuroDevice {
   leaseVersion Int?
   leaseControllerId String?
   leaseExpiresAt DateTime?
+  leaseSessionId String?
+  leaseSession ClinicalSession? @relation("ActiveSessionLease", fields: [leaseSessionId], references: [id], onDelete: SetNull)
   previousSqueeze Boolean @default(false)
   previousLeft Boolean @default(false)
   previousRight Boolean @default(false)

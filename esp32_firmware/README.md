@@ -1,22 +1,71 @@
-# Usar el peluche con NeuroRobi local
+# Firmware del oso NeuroRobi (ESP32)
 
-1. Inicia NeuroRobi en la PC con `iniciar-todo.bat`.
-2. Copia `NeuroRobi_Oso/telemetry.local.h.example` a `NeuroRobi_Oso/telemetry.local.h`. Pon la IPv4 del adaptador Wi-Fi de la PC en `NEUROROBI_SERVER_IP` y copia `TELEMETRY_API_KEY` del `.env` del backend en `NEUROROBI_DEVICE_KEY`. El ESP32 enviará datos a `http://<IP_DE_LA_PC>:3001/api/telemetry` como `oso-principal`.
-3. Abre `NeuroRobi_Oso/NeuroRobi_Oso.ino` en Arduino IDE. Selecciona **ESP32 Dev Module**, instala Adafruit GFX Library y Adafruit SSD1306 con sus dependencias, y carga el sketch por USB.
+El oso envía sus lecturas por HTTPS al backend publicado en Railway. También puede usarse con el backend local de la PC.
 
-## Red Wi-Fi fija
+## 1. Preparar Arduino IDE
 
-Define el nombre y la clave de la red Wi-Fi de 2.4 GHz en `NEUROROBI_WIFI_SSID` y `NEUROROBI_WIFI_PASSWORD` dentro de `telemetry.local.h`. Conecta la PC a la misma red. Para cambiar de red, edita el archivo y vuelve a cargar el sketch.
+1. Selecciona la placa **ESP32 Dev Module** (core ESP32 3.x).
+2. En el Gestor de bibliotecas instala:
+   - **Adafruit GFX Library** y **Adafruit SSD1306**, con sus dependencias.
+   - **WiFiManager** de tzapu (versión 2.0.17 o superior), para el portal Wi-Fi.
 
-Pines originales: sensor único de apretón GPIO32, switches GPIO18/19 e I2C SDA16/SCL4. Durante la terapia, el firmware prepara lecturas cada 100 ms y transmite la más reciente en una tarea independiente. `SRV=OK` indica que respondió el backend local. Si aparece HTTP 401, revisa la clave del dispositivo. Si no hay respuesta, comprueba que ambos estén en la misma red y que Windows permita el puerto 3001 desde ella.
+## 2. Registrar el oso y obtener su clave
 
-El flex derecho GPIO33 ya no se utiliza. Apreton: solo GPIO32, umbral ADC > 600. La OLED muestra En reposo, Suave, Moderada o Fuerte. La web usa un indice relativo de sacudida 0 a 10; no muestra los ejes ni unidades tecnicas del giroscopio. No es una medicion de fuerza ni un diagnostico.
+En la web entra como superadministrador y abre **Administración → Dispositivos NeuroRobi → Registrar oso**. Anota el identificador y la clave, que solo se muestra una vez.
 
+El oso `oso-principal` se crea solo al arrancar el backend si existe `TELEMETRY_API_KEY`. En ese caso su clave es el valor de esa variable.
 
-## Espera e inicio de terapia
+## 3. Configurar y cargar el firmware
 
-Al conectarse al servidor, el peluche queda EN ESPERA. Envia una confirmacion ligera de conexion cada segundo, sin lecturas del flex/MPU ni registros en la base.
+1. Copia `NeuroRobi_Oso/telemetry.local.h.example` como `NeuroRobi_Oso/telemetry.local.h`. Ese archivo no se sube a Git.
+2. Completa:
+   - `NEUROROBI_SERVER_URL`: `https://TU-BACKEND.up.railway.app/api/telemetry`. Es el dominio público de Railway más `/api/telemetry`.
+   - `NEUROROBI_DEVICE_ID` y `NEUROROBI_DEVICE_KEY`: los del paso 2.
+   - `NEUROROBI_WIFI_SSID` y `NEUROROBI_WIFI_PASSWORD`: red inicial de 2.4 GHz. Son opcionales.
+   - `NEUROROBI_PORTAL_PASSWORD`: clave de la red de configuración, de al menos 8 caracteres.
+3. Abre `NeuroRobi_Oso/NeuroRobi_Oso.ino` y cárgalo por USB.
 
-En la web abre Telemetria en Vivo, selecciona el paciente y pulsa Empezar terapia. El servidor autoriza el muestreo y el ESP32 empieza a preparar y enviar lecturas cada 100 ms. Finalizar la terapia o salir de la vista detiene la autorizacion. Si el navegador pierde comunicacion, el permiso vence en unos 12 segundos. El ESP32 deja de medir al recibir la parada o si pierde conexion al servidor.
+La conexión HTTPS se valida con las autoridades raíz de `root_ca.h`: Let's Encrypt y Google Trust Services. Si el servidor usa otra autoridad, el monitor serie mostrará `Servidor HTTP: -1`.
 
-Es necesario cargar este firmware para ahorrar las lecturas y envios del dispositivo. Los firmwares anteriores siguen enviando continuamente, aunque el backend nuevo descarta los paquetes mientras no hay terapia activa.
+## 4. Cambiar de red Wi-Fi sin recompilar (portal)
+
+El portal se abre de dos formas:
+- Al encender, si el oso no logra conectarse a ninguna red conocida.
+- Si mantienes pulsados **los dos brazos durante 3 segundos al encender**.
+
+Pasos:
+1. La OLED muestra `CONFIGURAR WI-FI`, el nombre de la red (`NeuroRobi-XXXX`) y su clave.
+2. Conéctate a esa red desde el celular. Si no se abre la página sola, entra a `http://192.168.4.1`.
+3. Elige la red Wi-Fi del lugar y escribe su clave. En la misma página puedes cambiar la URL del servidor, el identificador y la clave del oso. Si dejas la clave vacía, se conserva la actual.
+4. Al guardar, el oso se reinicia y se conecta. Lo configurado en el portal tiene prioridad sobre `telemetry.local.h`.
+
+Si nadie usa el portal en 5 minutos, el oso se reinicia y vuelve a intentar conectarse.
+
+## 5. Funcionamiento
+
+- **En espera:** al conectarse, el oso envía una señal ligera cada segundo, sin lecturas de sensores.
+- **Terapia:** en la web, en Telemetría en vivo, se elige el paciente y se pulsa **Empezar terapia**. El oso mide cada 100 ms. Cada lectura lleva un número de secuencia (`seq`) y el reloj del oso (`ms`), y se envía en lotes. Si la red se corta, el oso guarda hasta 30 s de lecturas y las reenvía al recuperar la conexión. Las lecturas perdidas aparecen como `PERDIDAS` en el monitor serie.
+- **Fin:** al finalizar la terapia o salir de la vista, el servidor retira la autorización. Si el navegador pierde comunicación, la autorización vence en unos 12 s.
+
+### Umbral del apretón
+
+El sensor de apretón (GPIO32) cuenta un apretón cuando su lectura analógica (0–4095) supera el umbral. El valor inicial es 600.
+
+Se ajusta para cada oso en **Administración → Dispositivos NeuroRobi → Editar**, sin recompilar. El oso recibe el valor nuevo en la siguiente respuesta del servidor y lo guarda en su memoria. El servidor aplica el mismo umbral a las lecturas recibidas.
+
+Pines: apretón GPIO32, brazos (switches) GPIO18/19, I2C SDA16/SCL4 (OLED y MPU6050). La web muestra un índice relativo de sacudida de 0 a 10. No es una medición de fuerza ni un diagnóstico.
+
+## 6. Modo USB (sin Wi-Fi en el oso)
+
+1. Carga `NeuroRobi_USB/NeuroRobi_USB.ino`.
+2. En la PC ejecuta:
+
+   ```powershell
+   .\iniciar-usb.ps1 -Puerto COM3 -Api https://TU-BACKEND.up.railway.app
+   ```
+
+El script lee el puerto serie y envía las lecturas en lotes al backend. La clave se toma de `NEUROROBI_DEVICE_KEY` (variable de entorno) o de `telemetry.local.h`. Sin `-Api` usa la URL de `telemetry.local.h` o, si no hay, el backend local.
+
+## 7. Backend local (desarrollo)
+
+Usa `#define NEUROROBI_SERVER_URL "http://IP-DE-LA-PC:3001/api/telemetry"`. La PC y el oso deben estar en la misma red y Windows debe permitir el puerto 3001.

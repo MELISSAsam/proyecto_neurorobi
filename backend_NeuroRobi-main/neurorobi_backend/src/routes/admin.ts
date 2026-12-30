@@ -189,7 +189,7 @@ router.put('/assignments', async (req, res) => {
 });
 router.get('/devices', async (req, res) => {
     const u = actor(res), institutionId = institutionScope(u, clean(req.query.institutionId)), page = pageOf(req.query), where = institutionId ? { institutionId } : {};
-    const [items, total] = await Promise.all([prisma.neuroDevice.findMany({ where, select: { id: true, name: true, institutionId: true, active: true, lastSeenAt: true, leaseExpiresAt: true, createdAt: true }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * 25, take: 25 }), prisma.neuroDevice.count({ where })]);
+    const [items, total] = await Promise.all([prisma.neuroDevice.findMany({ where, select: { id: true, name: true, institutionId: true, active: true, squeezeThreshold: true, lastSeenAt: true, leaseExpiresAt: true, createdAt: true }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * 25, take: 25 }), prisma.neuroDevice.count({ where })]);
     res.json({ items: items.map(d => ({ ...d, connected: !!d.lastSeenAt && Date.now() - d.lastSeenAt.getTime() < 6000, therapyActive: !!d.leaseExpiresAt && d.leaseExpiresAt.getTime() > Date.now() })), total, page });
 });
 router.post('/devices', async (req, res) => {
@@ -220,6 +220,14 @@ router.patch('/devices/:id', async (req, res) => {
     if (b.institutionId) {
         await validInstitution(b.institutionId);
         data.institutionId = b.institutionId;
+    }
+    // Umbral del sensor de apretón (lectura ADC 0-4095 del ESP32). Se puede ajustar sin
+    // recompilar: el oso lo recibe en la siguiente respuesta del servidor.
+    if (b.squeezeThreshold !== undefined) {
+        const threshold = Number(b.squeezeThreshold);
+        if (!Number.isInteger(threshold) || threshold < 50 || threshold > 4000)
+            fail(400, 'El umbral de apreton debe ser un entero entre 50 y 4000');
+        data.squeezeThreshold = threshold;
     }
     await prisma.$transaction(async (tx) => { const d = await tx.neuroDevice.findUnique({ where: { id } }); if (!d)
         fail(404, 'Dispositivo no disponible'); if (d!.leaseExpiresAt && d!.leaseExpiresAt > new Date())

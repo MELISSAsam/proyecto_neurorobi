@@ -29,7 +29,8 @@ export const LiveTelemetry: React.FC<LiveTelemetryProps> = ({
   onEndSessionSuccess,
   onShowSuccessToast
 }) => {
-  const { activePatient, activeSession, endSession, startSession, clearActiveSession, patients } = usePatients();
+  const { activePatient, activeSession, endSession, startSession, clearActiveSession, patients, drafts, recoverDraft, discardDraft } = usePatients();
+  const [draftBusy, setDraftBusy] = useState('');
   const { activeRole } = useRole();
 
   const [isStreaming, setIsStreaming] = useState(false);
@@ -156,14 +157,25 @@ export const LiveTelemetry: React.FC<LiveTelemetryProps> = ({
       <p className="text-sm text-slate-500">{availability.connected ? 'Selecciona un paciente y pulsa Empezar terapia. En espera no se leen ni guardan mediciones terapeuticas.' : 'Enciende el peluche y espera su conexion al servidor.'}</p>
       <p className="text-xs text-slate-400">{availability.serverConnected ? 'Servidor conectado' : 'Conectando con el servidor...'}</p>
       {controlError && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">{controlError}</p>}
+      {!hasRecords && !pendingReport && drafts.length > 0 && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left space-y-3">
+        <p className="text-xs font-bold text-amber-900">Terapias interrumpidas sin guardar</p>
+        <p className="text-[11px] text-amber-800">Las lecturas se guardaron en el servidor durante la terapia. Recupera el informe para revisarlo y guardarlo, o descartalo si no es valido.</p>
+        {drafts.map(d => <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white p-3">
+          <span className="text-xs text-slate-700"><b>{d.patientName}</b> · {new Date(d.date).toLocaleString()} · {d.readings} lecturas</span>
+          <span className="flex gap-2">
+            <button disabled={!!draftBusy || d.readings === 0} onClick={async () => { setDraftBusy(d.id); setControlError(''); try { await recoverDraft(d.id); onEndSessionSuccess(); } catch { setControlError('No se pudo recuperar la terapia.'); } finally { setDraftBusy(''); } }} className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40">Recuperar informe</button>
+            <button disabled={!!draftBusy} onClick={async () => { if (!window.confirm('¿Descartar esta terapia interrumpida? Quedara archivada y no aparecera en el historial.')) return; setDraftBusy(d.id); try { await discardDraft(d.id); } catch { setControlError('No se pudo descartar la terapia.'); } finally { setDraftBusy(''); } }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-600 disabled:opacity-40">Descartar</button>
+          </span>
+        </div>)}
+      </div>}
       {hasRecords ? <button onClick={handleEndSession} className="rounded-xl bg-teal-600 px-5 py-3 text-sm font-bold text-white">Finalizar y guardar registros disponibles</button> : <>
         <select aria-label="Oso para terapia" value={selectedDeviceId||currentDeviceId||''} onChange={e=>setSelectedDeviceId(e.target.value)} className="w-full rounded-xl border border-slate-200 p-3 text-sm text-slate-700"><option value="">Selecciona un oso</option>{availability.devices.map(d=><option key={d.deviceId} value={d.deviceId}>{d.name} - {d.connected?'Conectado':'Desconectado'}{d.therapyActive?' (En terapia)':''}</option>)}</select>
         <select aria-label="Paciente para terapia" value={patientId} onChange={e=>setSelectedPatientId(e.target.value)} className="w-full rounded-xl border border-slate-200 p-3 text-sm text-slate-700"><option value="">Selecciona un paciente</option>{patients.filter(p=>p.accessMode!=='CONSULTA').map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
         <button disabled={!availability.connected || availability.inUse || !patientId || starting || pendingReport} onClick={async()=>{
           setStarting(true);setControlError('');
           try {
-            await control('start', patientId);
-            try { await startSession(patientId); } catch (error) { await control('stop'); throw error; }
+            const { data } = await control('start', patientId);
+            try { await startSession(patientId, data?.sessionId); } catch (error) { await control('stop'); throw error; }
             setIsStreaming(true);onShowSuccessToast('Terapia iniciada. NeuroRobi esta registrando las interacciones.');
           } catch(error) { setControlError(axios.isAxiosError(error) ? error.response?.data?.error || 'No se pudo empezar la terapia.' : 'No se pudo empezar la terapia.'); }
           finally { setStarting(false); }
