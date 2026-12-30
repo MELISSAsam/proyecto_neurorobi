@@ -53,7 +53,7 @@ El sensor de apretón (GPIO32) cuenta un apretón cuando su lectura analógica (
 
 Se ajusta para cada oso en **Administración → Dispositivos NeuroRobi → Editar**, sin recompilar. El oso recibe el valor nuevo en la siguiente respuesta del servidor y lo guarda en su memoria. El servidor aplica el mismo umbral a las lecturas recibidas.
 
-Pines: apretón GPIO32, brazos (switches) GPIO18/19, I2C SDA16/SCL4 (OLED y MPU6050). La web muestra un índice relativo de sacudida de 0 a 10. No es una medición de fuerza ni un diagnóstico.
+Pines: apretón GPIO32, brazos (switches) GPIO18/19, I2C SDA21/SCL22 (OLED y MPU6050). La web muestra un índice relativo de sacudida de 0 a 10. No es una medición de fuerza ni un diagnóstico.
 
 ## 6. Modo USB (sin Wi-Fi en el oso)
 

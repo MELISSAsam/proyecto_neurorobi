@@ -67,7 +67,7 @@ void setup() {
   pinMode(DERECHO, INPUT_PULLUP);
   analogReadResolution(12);
   analogSetPinAttenuation(FLEX, ADC_11db);
-  Wire.begin(16, 4);
+  Wire.begin(21, 22);
   Wire.setClock(100000);
   Wire.setTimeOut(50);
   uint8_t direccionOLED = presente(0x3C) ? 0x3C : (presente(0x3D) ? 0x3D : 0);

@@ -42,8 +42,8 @@
 const int FLEX_APRETON = 32;
 const int SWITCH_IZQ   = 18;
 const int SWITCH_DER   = 19;
-const int SDA_PIN      = 16;
-const int SCL_PIN      = 4;
+const int SDA_PIN      = 21;
+const int SCL_PIN      = 22;
 
 // Muestreo y envio
 const uint32_t PERIODO_MUESTREO_MS = 100;   // 10 lecturas por segundo
